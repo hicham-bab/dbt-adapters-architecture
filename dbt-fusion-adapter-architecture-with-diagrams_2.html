@@ -1,0 +1,2354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>dbt Fusion — Adapter Architecture Deep Dive</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  /* dbt Labs executive presentation style — https://dbt-labs.github.io/dbt_presentation/ */
+  :root {
+    --dbt-orange: #FF694A;
+    --dbt-dark: #1B1F3B;
+    --dbt-navy: #252A4A;
+    --dbt-surface: #2D3348;
+    --dbt-surface2: #363D5C;
+    --dbt-border: #3D4563;
+    --dbt-text: #F8F9FC;
+    --dbt-text-muted: #94A3B8;
+    --dbt-light: #F8F9FC;
+    /* Semantic (kept for diagrams/tags) */
+    --accent: #FF694A;
+    --accent2: #10B981;
+    --accent3: #A78BFA;
+    --accent4: #FB923C;
+    --accent5: #F472B6;
+    --red: #F87171;
+    --bg: var(--dbt-dark);
+    --surface: var(--dbt-surface);
+    --border: var(--dbt-border);
+    --text: var(--dbt-text);
+    --text-muted: var(--dbt-text-muted);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: var(--dbt-dark); color: var(--dbt-text); line-height: 1.7; }
+
+  /* Hero — dbt Platform style */
+  .hero {
+    background: linear-gradient(135deg, var(--dbt-dark) 0%, var(--dbt-navy) 50%, #1a1f38 100%);
+    padding: 3.5rem 2rem 3rem;
+    text-align: center;
+    position: relative;
+    overflow: hidden;
+    border-bottom: 1px solid var(--dbt-border);
+  }
+  .hero::before {
+    content: '';
+    position: absolute;
+    top: -50%;
+    right: -20%;
+    width: 500px;
+    height: 500px;
+    background: radial-gradient(circle, rgba(255,105,74,0.12) 0%, transparent 70%);
+    border-radius: 50%;
+  }
+  .hero h1 {
+    font-size: 2.4em;
+    font-weight: 700;
+    margin-bottom: 12px;
+    position: relative;
+    color: var(--dbt-text);
+  }
+  .hero h1 span { color: var(--dbt-orange); }
+  .hero p { color: var(--dbt-text-muted); font-size: 1.1em; max-width: 700px; margin: 0 auto; position: relative; }
+  .hero .subtitle { margin-top: 10px; font-size: 0.9em; color: var(--dbt-text-muted); opacity: 0.85; }
+  .hero-brand { font-size: 0.85rem; font-weight: 600; letter-spacing: 0.08em; color: var(--dbt-text-muted); margin-bottom: 8px; position: relative; }
+  .hero-pills { margin-top: 14px; font-size: 0.9rem; font-weight: 500; color: var(--dbt-text-muted); opacity: 0.9; }
+
+  .container { max-width: 1100px; margin: 0 auto; padding: 40px 24px; }
+
+  /* Navigation — dbt pill style */
+  .nav {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: rgba(27,31,59,0.95);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--dbt-border);
+    padding: 12px 24px;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .nav a {
+    color: var(--dbt-text-muted);
+    text-decoration: none;
+    font-size: 0.85em;
+    font-weight: 500;
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    transition: all 0.2s;
+  }
+  .nav a:hover { color: var(--dbt-orange); border-color: var(--dbt-orange); background: rgba(255,105,74,0.08); }
+
+  /* Sections — numbered with orange circle */
+  .section { margin-bottom: 48px; }
+  .section-header { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; cursor: default; }
+  .section-header .num {
+    background: var(--dbt-orange);
+    color: white;
+    font-weight: 700;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.9em;
+    flex-shrink: 0;
+  }
+  .section-header h2 { font-size: 1.5em; font-weight: 600; color: var(--dbt-text); }
+
+  .card {
+    background: var(--dbt-surface);
+    border: 1px solid var(--dbt-border);
+    border-radius: 12px;
+    padding: 24px;
+    margin-bottom: 16px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.15);
+  }
+  .card h3 { font-size: 1.1em; color: var(--dbt-orange); margin-bottom: 10px; font-weight: 600; }
+  .card p, .card li { color: var(--dbt-text-muted); font-size: 0.95em; }
+  .card ul { padding-left: 20px; }
+  .card li { margin-bottom: 6px; }
+
+  .highlight { color: var(--dbt-orange); font-weight: 600; }
+  .highlight-green { color: var(--accent2); font-weight: 600; }
+  .highlight-purple { color: var(--accent3); font-weight: 600; }
+  .highlight-orange { color: var(--accent4); font-weight: 600; }
+  .highlight-pink { color: var(--accent5); font-weight: 600; }
+
+  /* Diagram containers — dbt card style */
+  .diagram-container {
+    background: var(--dbt-surface);
+    border: 1px solid var(--dbt-border);
+    border-radius: 12px;
+    padding: 32px;
+    overflow-x: auto;
+    margin-bottom: 24px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.15);
+  }
+  .stack-diagram { display: flex; flex-direction: column; gap: 4px; max-width: 800px; margin: 0 auto; }
+  .stack-layer { border-radius: 10px; padding: 16px 24px; text-align: center; position: relative; transition: transform 0.2s, box-shadow 0.2s; }
+  .stack-layer:hover { transform: scale(1.02); box-shadow: 0 0 24px rgba(255,105,74,0.12); }
+  .stack-layer .label { font-weight: 700; font-size: 1em; }
+  .stack-layer .sublabel { font-size: 0.8em; opacity: 0.85; margin-top: 4px; }
+  .stack-arrow { text-align: center; color: var(--dbt-text-muted); font-size: 1.2em; line-height: 1; }
+
+  .layer-user { background: linear-gradient(135deg, #1e3a5f, #252A4A); border: 1px solid #3D4563; color: #93C5FD; }
+  .layer-jinja { background: linear-gradient(135deg, #3d2a5c, #252A4A); border: 1px solid #4D3D63; color: #C4B5FD; }
+  .layer-sdf { background: linear-gradient(135deg, #1a4d3d, #252A4A); border: 1px solid #2D5A4D; color: #6EE7B7; }
+  .layer-adapter { background: linear-gradient(135deg, #5c3a1a, #252A4A); border: 1px solid #7C5A3D; color: #FDBA74; }
+  .layer-agate { background: linear-gradient(135deg, #4c1a3a, #252A4A); border: 1px solid #6C3D5A; color: #F9A8D4; }
+  .layer-driver { background: linear-gradient(135deg, #1a3a5c, #252A4A); border: 1px solid #3D5A7C; color: #93C5FD; }
+  .layer-sdk { background: linear-gradient(135deg, #4a4a1a, #252A4A); border: 1px solid #6A6A3D; color: #FDE047; }
+  .layer-db { background: linear-gradient(135deg, #2a2a4a, #252A4A); border: 1px solid #4A4A6C; color: #A5B4FC; }
+
+  /* Collapsible */
+  details { background: var(--dbt-surface); border: 1px solid var(--dbt-border); border-radius: 10px; margin-bottom: 12px; }
+  details[open] { border-color: var(--dbt-orange); }
+  summary { padding: 16px 20px; cursor: pointer; font-weight: 600; font-size: 1em; color: var(--dbt-text); list-style: none; display: flex; align-items: center; gap: 10px; }
+  summary::before { content: '▸'; color: var(--dbt-orange); transition: transform 0.2s; display: inline-block; }
+  details[open] summary::before { transform: rotate(90deg); }
+  summary::-webkit-details-marker { display: none; }
+  .details-body { padding: 0 20px 20px 20px; }
+  .details-body p { color: var(--dbt-text-muted); font-size: 0.95em; margin-bottom: 10px; }
+
+  /* Comparison table — dbt style */
+  .comparison { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 0.9em; }
+  .comparison th { background: var(--dbt-surface2); color: var(--dbt-orange); padding: 12px 16px; text-align: left; border-bottom: 2px solid var(--dbt-border); font-weight: 600; }
+  .comparison td { padding: 10px 16px; border-bottom: 1px solid var(--dbt-border); color: var(--dbt-text-muted); }
+  .comparison tr:hover td { background: rgba(255,105,74,0.06); }
+
+  /* Code blocks — dark with orange accent */
+  .code {
+    background: #1E293B;
+    border: 1px solid var(--dbt-border);
+    border-radius: 8px;
+    padding: 16px;
+    font-family: 'JetBrains Mono', 'Fira Code', monospace;
+    font-size: 0.85em;
+    overflow-x: auto;
+    color: #E2E8F0;
+    margin: 12px 0;
+    white-space: pre;
+    line-height: 1.5;
+  }
+  .code .kw { color: #FF694A; }
+  .code .fn { color: #A78BFA; }
+  .code .str { color: #7DD3FC; }
+  .code .cmt { color: #94A3B8; font-style: italic; }
+  .code .type { color: #38BDF8; }
+  .code .val { color: #34D399; }
+
+  /* Flow arrows */
+  .flow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 16px 0; }
+  .flow-item { background: var(--dbt-surface2); border: 1px solid var(--dbt-border); border-radius: 8px; padding: 8px 16px; font-size: 0.85em; color: var(--dbt-text); }
+  .flow-arrow { color: var(--dbt-orange); font-size: 1.2em; }
+
+  /* Tags — dbt pill style */
+  .tag { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.75em; font-weight: 600; margin: 2px; }
+  .tag-blue { background: rgba(255,105,74,0.15); color: #FF694A; }
+  .tag-green { background: rgba(16,185,129,0.2); color: #10B981; }
+  .tag-purple { background: rgba(167,139,250,0.2); color: #A78BFA; }
+  .tag-orange { background: rgba(251,146,60,0.2); color: #FB923C; }
+  .tag-red { background: rgba(248,113,113,0.2); color: #F87171; }
+
+  /* Key insight callout — dbt orange left border */
+  .insight {
+    background: rgba(255,105,74,0.06);
+    border-left: 4px solid var(--dbt-orange);
+    padding: 16px 20px;
+    border-radius: 0 8px 8px 0;
+    margin: 16px 0;
+  }
+  .insight .insight-label { color: var(--dbt-orange); font-weight: 700; font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+  .insight p { color: var(--dbt-text-muted); font-size: 0.92em; }
+
+  .warn {
+    background: rgba(251,146,60,0.08);
+    border-left: 4px solid var(--accent4);
+    padding: 16px 20px;
+    border-radius: 0 8px 8px 0;
+    margin: 16px 0;
+  }
+  .warn .warn-label { color: var(--accent4); font-weight: 700; font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+  .warn p { color: var(--dbt-text-muted); font-size: 0.92em; }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 768px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  .separator { border: none; border-top: 1px solid var(--dbt-border); margin: 40px 0; }
+
+  .glossary-term { color: var(--accent3); font-weight: 600; }
+
+  a { color: var(--dbt-orange); text-decoration: none; font-weight: 500; }
+  a:hover { text-decoration: underline; }
+
+  /* Footer — dbt executive style */
+  .site-footer {
+    text-align: center;
+    padding: 3rem 2rem;
+    border-top: 1px solid var(--dbt-border);
+    background: rgba(0,0,0,0.2);
+  }
+  .footer-tagline { font-size: 1.1rem; font-weight: 600; color: var(--dbt-text); margin-bottom: 8px; }
+  .footer-pills { font-size: 0.9rem; color: var(--dbt-text-muted); margin-bottom: 12px; }
+  .footer-meta { font-size: 0.85rem; color: var(--dbt-text-muted); opacity: 0.9; }
+  .footer-meta a { color: var(--dbt-orange); }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <p class="hero-brand">dbt Labs</p>
+  <h1>dbt Fusion — Adapter Architecture</h1>
+  <p>A structured deep dive into how dbt Fusion talks to databases, processes data through Arrow, and dispatches adapter-specific logic.</p>
+  <div class="hero-pills">⚡ Productivity &nbsp; 🛡️ Quality &nbsp; 💰 Efficiency</div>
+  <div class="subtitle">February 2026 · Hicham B.</div>
+</div>
+
+<nav class="nav">
+  <a href="#big-picture">Big Picture</a>
+  <a href="#protocols">Protocols</a>
+  <a href="#arrow">Arrow & ADBC</a>
+  <a href="#sdf">SDF Frontend</a>
+  <a href="#agate">Agate Bridge</a>
+  <a href="#adapters">Adapter Architecture</a>
+  <a href="#traits">Trait Hierarchy</a>
+  <a href="#xdbc">XDBC Layer</a>
+  <a href="#type-mappings">Type Mappings</a>
+  <a href="#new-adapter">Adding an Adapter</a>
+  <a href="#catalogs">Catalogs & Iceberg</a>
+  <a href="#core-vs-fusion">Core vs Fusion</a>
+  <a href="#resources">Resources</a>
+  <a href="#glossary">Glossary</a>
+</nav>
+
+<div class="container">
+
+<!-- ============================================================ -->
+<!-- 1. BIG PICTURE -->
+<!-- ============================================================ -->
+<section class="section" id="big-picture">
+  <div class="section-header">
+    <div class="num">1</div>
+    <h2>The Big Picture — Full Stack Diagram</h2>
+  </div>
+
+  <div class="diagram-container">
+    <div class="stack-diagram">
+      <div class="stack-layer layer-user">
+        <div class="label">Your dbt Project</div>
+        <div class="sublabel">models, seeds, snapshots, tests &middot; SQL + Jinja</div>
+      </div>
+      <div class="stack-arrow">↓</div>
+      <div class="stack-layer layer-jinja">
+        <div class="label">Jinja / Materialization Layer</div>
+        <div class="sublabel">Macro dispatch &middot; create_table_as &middot; valid_incremental_strategies</div>
+      </div>
+      <div class="stack-arrow">↓</div>
+      <div class="stack-layer layer-sdf">
+        <div class="label">SDF Frontend</div>
+        <div class="sublabel">SQL parsing &middot; dialect validation &middot; vendor types → Arrow types ("Rosetta Stone")</div>
+      </div>
+      <div class="stack-arrow">↓</div>
+      <div class="stack-layer layer-adapter">
+        <div class="label">Typed Adapter (Rust)</div>
+        <div class="sublabel">AdapterType enum &middot; pattern‐match dispatch per platform &middot; relations &middot; configs</div>
+      </div>
+      <div class="stack-arrow">↓</div>
+      <div class="stack-layer layer-agate">
+        <div class="label">dbt-agate Crate (edge conversion)</div>
+        <div class="sublabel">Arrow → Agate rows &middot; lazy &middot; only when user needs rows</div>
+      </div>
+      <div class="stack-arrow">↓</div>
+      <div class="stack-layer layer-driver">
+        <div class="label">Arrow ADBC Drivers</div>
+        <div class="sublabel">Standard DB protocols &middot; one driver per platform &middot; record batches in / out</div>
+      </div>
+      <div class="stack-arrow">↓</div>
+      <div class="stack-layer layer-sdk">
+        <div class="label">Platform SDKs</div>
+        <div class="sublabel">gosnowflake &middot; databricks-go-sql &middot; Python connectors &middot; FFI boundaries</div>
+      </div>
+      <div class="stack-arrow">↓</div>
+      <div class="stack-layer layer-db">
+        <div class="label">Database Vendor Backends</div>
+        <div class="sublabel">Snowflake &middot; BigQuery &middot; Databricks &middot; Redshift &middot; Spark &middot; Postgres &middot; Salesforce …</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="insight">
+    <div class="insight-label">Core Principle</div>
+    <p><strong>"Stay Arrow native until the edge."</strong> — Data stays in columnar Arrow format as it flows through the entire stack. Conversion to rows (Agate) only happens at the very last moment, and only for the rows the user actually needs. This is one of the key reasons Fusion is dramatically faster than dbt Core.</p>
+  </div>
+</section>
+
+<hr class="separator">
+
+<!-- ============================================================ -->
+<!-- 2. PROTOCOLS -->
+<!-- ============================================================ -->
+<section class="section" id="protocols">
+  <div class="section-header">
+    <div class="num">2</div>
+    <h2>Database Protocols — JDBC, ODBC, ADBC</h2>
+  </div>
+
+  <p style="color:var(--text-muted); margin-bottom:20px;">Every database vendor exposes a set of <em>protocols</em> — standardized ways to send SQL and receive results. The three you'll encounter are:</p>
+
+  <table class="comparison">
+    <thead>
+      <tr>
+        <th>Protocol</th>
+        <th>Data Format</th>
+        <th>Language Affinity</th>
+        <th>Performance</th>
+        <th>Used by Fusion?</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>JDBC</strong><br><span style="font-size:0.8em;color:var(--text-muted)">Java Database Connectivity</span></td>
+        <td><span class="tag tag-red">Row-based</span></td>
+        <td>Java / JVM</td>
+        <td>Mature but slow at scale</td>
+        <td>No — different runtime</td>
+      </tr>
+      <tr>
+        <td><strong>ODBC</strong><br><span style="font-size:0.8em;color:var(--text-muted)">Open Database Connectivity</span></td>
+        <td><span class="tag tag-red">Row-based</span></td>
+        <td>C / C++ / language-agnostic</td>
+        <td>Tested and mature, but row overhead</td>
+        <td>Legacy — was used before Arrow</td>
+      </tr>
+      <tr>
+        <td><strong>ADBC</strong><br><span style="font-size:0.8em;color:var(--text-muted)">Arrow Database Connectivity</span></td>
+        <td><span class="tag tag-green">Columnar (Arrow)</span></td>
+        <td>Any (Arrow is language-agnostic)</td>
+        <td><strong>Fastest</strong> — zero-copy, columnar</td>
+        <td><span class="highlight-green">Yes — primary path</span></td>
+      </tr>
+    </tbody>
+  </table>
+
+
+  <div class="diagram-container" style="margin-top:24px;">
+    <div style="text-align:center;margin-bottom:16px;color:var(--accent);font-weight:600;font-size:1.05em;">Row-Based (JDBC/ODBC) vs Columnar (ADBC) Data Transfer</div>
+    <svg viewBox="0 0 900 420" xmlns="http://www.w3.org/2000/svg" style="max-width:900px;margin:0 auto;display:block;" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+      <defs>
+        <linearGradient id="rowGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" style="stop-color:#4c1a1a;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#5c2a2a;stop-opacity:1"/>
+        </linearGradient>
+        <linearGradient id="colGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" style="stop-color:#1a4c2a;stop-opacity:1"/>
+          <stop offset="100%" style="stop-color:#1a5c3a;stop-opacity:1"/>
+        </linearGradient>
+        <marker id="arrowRed" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#f85149"/>
+        </marker>
+        <marker id="arrowGreen" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#3fb950"/>
+        </marker>
+        <marker id="arrowBlue" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#58a6ff"/>
+        </marker>
+      </defs>
+
+      <!-- Title: Row-Based Path -->
+      <text x="225" y="28" fill="#f85149" font-size="14" font-weight="700" text-anchor="middle">ROW-BASED PATH (JDBC / ODBC)</text>
+      <line x1="80" y1="36" x2="370" y2="36" stroke="#f85149" stroke-width="1" opacity="0.3"/>
+
+      <!-- Columnar DB -->
+      <rect x="30" y="55" width="120" height="100" rx="8" fill="#1a1a3a" stroke="#3a3a6a"/>
+      <text x="90" y="80" fill="#9090d0" font-size="11" font-weight="600" text-anchor="middle">Columnar DB</text>
+      <!-- Show columns -->
+      <rect x="42" y="90" width="18" height="55" rx="3" fill="#58a6ff" opacity="0.25" stroke="#58a6ff" stroke-opacity="0.5"/>
+      <rect x="64" y="90" width="18" height="55" rx="3" fill="#3fb950" opacity="0.25" stroke="#3fb950" stroke-opacity="0.5"/>
+      <rect x="86" y="90" width="18" height="55" rx="3" fill="#d2a8ff" opacity="0.25" stroke="#d2a8ff" stroke-opacity="0.5"/>
+      <rect x="108" y="90" width="18" height="55" rx="3" fill="#f0883e" opacity="0.25" stroke="#f0883e" stroke-opacity="0.5"/>
+      <text x="51" y="121" fill="#58a6ff" font-size="8" text-anchor="middle">A</text>
+      <text x="73" y="121" fill="#3fb950" font-size="8" text-anchor="middle">B</text>
+      <text x="95" y="121" fill="#d2a8ff" font-size="8" text-anchor="middle">C</text>
+      <text x="117" y="121" fill="#f0883e" font-size="8" text-anchor="middle">D</text>
+
+      <!-- Step 1: Convert to rows (expensive!) -->
+      <line x1="155" y1="105" x2="195" y2="105" stroke="#f85149" stroke-width="2" marker-end="url(#arrowRed)" stroke-dasharray="5,3"/>
+      <text x="175" y="95" fill="#f85149" font-size="8" text-anchor="middle">convert</text>
+
+      <!-- Row representation -->
+      <rect x="200" y="55" width="120" height="100" rx="8" fill="url(#rowGrad)" stroke="#7c3a3a"/>
+      <text x="260" y="75" fill="#f0887e" font-size="10" font-weight="600" text-anchor="middle">Row Tuples</text>
+      <!-- Show rows -->
+      <rect x="212" y="84" width="96" height="12" rx="2" fill="#f85149" opacity="0.15" stroke="#f85149" stroke-opacity="0.3"/>
+      <rect x="212" y="100" width="96" height="12" rx="2" fill="#f85149" opacity="0.15" stroke="#f85149" stroke-opacity="0.3"/>
+      <rect x="212" y="116" width="96" height="12" rx="2" fill="#f85149" opacity="0.15" stroke="#f85149" stroke-opacity="0.3"/>
+      <rect x="212" y="132" width="96" height="12" rx="2" fill="#f85149" opacity="0.15" stroke="#f85149" stroke-opacity="0.3"/>
+      <text x="260" y="93" fill="#f85149" font-size="7" text-anchor="middle" opacity="0.7">row 1: A₁ B₁ C₁ D₁</text>
+      <text x="260" y="109" fill="#f85149" font-size="7" text-anchor="middle" opacity="0.7">row 2: A₂ B₂ C₂ D₂</text>
+      <text x="260" y="125" fill="#f85149" font-size="7" text-anchor="middle" opacity="0.7">row 3: A₃ B₃ C₃ D₃</text>
+      <text x="260" y="141" fill="#f85149" font-size="7" text-anchor="middle" opacity="0.7">row N: Aₙ Bₙ Cₙ Dₙ</text>
+
+      <!-- Wire transfer -->
+      <line x1="325" y1="105" x2="365" y2="105" stroke="#f85149" stroke-width="2" marker-end="url(#arrowRed)"/>
+      <text x="345" y="95" fill="#f85149" font-size="8" text-anchor="middle">wire</text>
+
+      <!-- Client receives rows -->
+      <rect x="370" y="55" width="80" height="100" rx="8" fill="url(#rowGrad)" stroke="#7c3a3a"/>
+      <text x="410" y="80" fill="#f0887e" font-size="10" font-weight="600" text-anchor="middle">Client</text>
+      <text x="410" y="98" fill="#f85149" font-size="8" text-anchor="middle" opacity="0.6">row by row</text>
+      <text x="410" y="112" fill="#f85149" font-size="8" text-anchor="middle" opacity="0.6">iteration</text>
+      <text x="410" y="130" fill="#f85149" font-size="9" text-anchor="middle" opacity="0.8">🐌 slow</text>
+
+      <!-- Penalty callout -->
+      <rect x="155" y="165" width="300" height="28" rx="6" fill="rgba(248,81,73,0.08)" stroke="#f85149" stroke-opacity="0.3"/>
+      <text x="305" y="183" fill="#f85149" font-size="10" text-anchor="middle">⚠ Double conversion: columnar → rows → columnar (if analytics)</text>
+
+      <!-- ========== COLUMNAR PATH ========== -->
+      <text x="225" y="228" fill="#3fb950" font-size="14" font-weight="700" text-anchor="middle">COLUMNAR PATH (ADBC / Arrow)</text>
+      <line x1="80" y1="236" x2="370" y2="236" stroke="#3fb950" stroke-width="1" opacity="0.3"/>
+
+      <!-- Columnar DB -->
+      <rect x="30" y="252" width="120" height="100" rx="8" fill="#1a1a3a" stroke="#3a3a6a"/>
+      <text x="90" y="277" fill="#9090d0" font-size="11" font-weight="600" text-anchor="middle">Columnar DB</text>
+      <rect x="42" y="287" width="18" height="55" rx="3" fill="#58a6ff" opacity="0.25" stroke="#58a6ff" stroke-opacity="0.5"/>
+      <rect x="64" y="287" width="18" height="55" rx="3" fill="#3fb950" opacity="0.25" stroke="#3fb950" stroke-opacity="0.5"/>
+      <rect x="86" y="287" width="18" height="55" rx="3" fill="#d2a8ff" opacity="0.25" stroke="#d2a8ff" stroke-opacity="0.5"/>
+      <rect x="108" y="287" width="18" height="55" rx="3" fill="#f0883e" opacity="0.25" stroke="#f0883e" stroke-opacity="0.5"/>
+      <text x="51" y="318" fill="#58a6ff" font-size="8" text-anchor="middle">A</text>
+      <text x="73" y="318" fill="#3fb950" font-size="8" text-anchor="middle">B</text>
+      <text x="95" y="318" fill="#d2a8ff" font-size="8" text-anchor="middle">C</text>
+      <text x="117" y="318" fill="#f0883e" font-size="8" text-anchor="middle">D</text>
+
+      <!-- Direct Arrow transfer - zero copy -->
+      <line x1="155" y1="302" x2="195" y2="302" stroke="#3fb950" stroke-width="3" marker-end="url(#arrowGreen)"/>
+      <text x="175" y="290" fill="#3fb950" font-size="8" text-anchor="middle" font-weight="600">zero-copy</text>
+
+      <!-- Arrow RecordBatch -->
+      <rect x="200" y="252" width="150" height="100" rx="8" fill="url(#colGrad)" stroke="#2a6c4a"/>
+      <text x="275" y="275" fill="#7ee8b0" font-size="11" font-weight="600" text-anchor="middle">Arrow RecordBatch</text>
+      <rect x="212" y="285" width="22" height="55" rx="3" fill="#58a6ff" opacity="0.3" stroke="#58a6ff" stroke-opacity="0.5"/>
+      <rect x="238" y="285" width="22" height="55" rx="3" fill="#3fb950" opacity="0.3" stroke="#3fb950" stroke-opacity="0.5"/>
+      <rect x="264" y="285" width="22" height="55" rx="3" fill="#d2a8ff" opacity="0.3" stroke="#d2a8ff" stroke-opacity="0.5"/>
+      <rect x="290" y="285" width="22" height="55" rx="3" fill="#f0883e" opacity="0.3" stroke="#f0883e" stroke-opacity="0.5"/>
+      <text x="223" y="316" fill="#58a6ff" font-size="8" text-anchor="middle">A</text>
+      <text x="249" y="316" fill="#3fb950" font-size="8" text-anchor="middle">B</text>
+      <text x="275" y="316" fill="#d2a8ff" font-size="8" text-anchor="middle">C</text>
+      <text x="301" y="316" fill="#f0883e" font-size="8" text-anchor="middle">D</text>
+
+      <!-- Wire transfer -->
+      <line x1="355" y1="302" x2="395" y2="302" stroke="#3fb950" stroke-width="3" marker-end="url(#arrowGreen)"/>
+      <text x="375" y="290" fill="#3fb950" font-size="8" text-anchor="middle" font-weight="600">stream</text>
+
+      <!-- Client receives columnar -->
+      <rect x="400" y="252" width="50" height="100" rx="8" fill="url(#colGrad)" stroke="#2a6c4a"/>
+      <text x="425" y="275" fill="#7ee8b0" font-size="9" font-weight="600" text-anchor="middle">Client</text>
+      <text x="425" y="320" fill="#3fb950" font-size="9" text-anchor="middle" opacity="0.8">⚡ fast</text>
+
+      <!-- Benefit callout -->
+      <rect x="155" y="362" width="300" height="28" rx="6" fill="rgba(63,185,80,0.08)" stroke="#3fb950" stroke-opacity="0.3"/>
+      <text x="305" y="380" fill="#3fb950" font-size="10" text-anchor="middle">✓ No conversion — columnar end-to-end, zero serialization overhead</text>
+
+      <!-- Performance comparison -->
+      <rect x="520" y="55" width="360" height="350" rx="12" fill="rgba(88,166,255,0.04)" stroke="var(--border)"/>
+      <text x="700" y="82" fill="#58a6ff" font-size="13" font-weight="700" text-anchor="middle">Performance Impact</text>
+
+      <!-- Bar chart style comparison -->
+      <text x="545" y="120" fill="#8b949e" font-size="10">Serialization</text>
+      <rect x="640" y="108" width="200" height="16" rx="4" fill="#f85149" opacity="0.3"/>
+      <text x="850" y="120" fill="#f85149" font-size="9" font-weight="600">high</text>
+      <rect x="640" y="128" width="20" height="16" rx="4" fill="#3fb950" opacity="0.5"/>
+      <text x="670" y="140" fill="#3fb950" font-size="9" font-weight="600">zero</text>
+
+      <text x="545" y="170" fill="#8b949e" font-size="10">Memory copies</text>
+      <rect x="640" y="158" width="160" height="16" rx="4" fill="#f85149" opacity="0.3"/>
+      <text x="810" y="170" fill="#f85149" font-size="9" font-weight="600">2-3x</text>
+      <rect x="640" y="178" width="20" height="16" rx="4" fill="#3fb950" opacity="0.5"/>
+      <text x="670" y="190" fill="#3fb950" font-size="9" font-weight="600">zero</text>
+
+      <text x="545" y="220" fill="#8b949e" font-size="10">CPU vectorization</text>
+      <rect x="640" y="208" width="40" height="16" rx="4" fill="#f85149" opacity="0.3"/>
+      <text x="690" y="220" fill="#f85149" font-size="9" font-weight="600">no</text>
+      <rect x="640" y="228" width="200" height="16" rx="4" fill="#3fb950" opacity="0.5"/>
+      <text x="850" y="240" fill="#3fb950" font-size="9" font-weight="600">yes</text>
+
+      <text x="545" y="270" fill="#8b949e" font-size="10">Cross-language</text>
+      <rect x="640" y="258" width="80" height="16" rx="4" fill="#f85149" opacity="0.3"/>
+      <text x="730" y="270" fill="#f85149" font-size="9" font-weight="600">re-serialize</text>
+      <rect x="640" y="278" width="200" height="16" rx="4" fill="#3fb950" opacity="0.5"/>
+      <text x="850" y="290" fill="#3fb950" font-size="9" font-weight="600">shared buffer</text>
+
+      <text x="545" y="320" fill="#8b949e" font-size="10">Streaming</text>
+      <rect x="640" y="308" width="60" height="16" rx="4" fill="#f85149" opacity="0.3"/>
+      <text x="710" y="320" fill="#f85149" font-size="9" font-weight="600">blocking</text>
+      <rect x="640" y="328" width="200" height="16" rx="4" fill="#3fb950" opacity="0.5"/>
+      <text x="850" y="340" fill="#3fb950" font-size="9" font-weight="600">non-blocking</text>
+
+      <!-- Legend -->
+      <rect x="580" y="360" width="10" height="10" rx="2" fill="#f85149" opacity="0.4"/>
+      <text x="595" y="370" fill="#f85149" font-size="9">JDBC/ODBC</text>
+      <rect x="670" y="360" width="10" height="10" rx="2" fill="#3fb950" opacity="0.6"/>
+      <text x="685" y="370" fill="#3fb950" font-size="9">ADBC (Arrow)</text>
+    </svg>
+  </div>
+
+  <div class="insight">
+    <div class="insight-label">Why it matters</div>
+    <p>JDBC and ODBC are <strong>row-based</strong>. If the underlying database stores data in columns (like Redshift, BigQuery, Snowflake), there's an expensive in-memory conversion from columnar → rows just to send it over the wire, only to be converted back. ADBC eliminates this entirely by keeping everything columnar end-to-end.</p>
+    <p style="margin-top:8px;"><strong>Concrete example:</strong> Redshift's connector is still row-based — it hasn't fully adopted ADBC yet. This makes it a tangible performance case study: the row-based overhead is a real bottleneck compared to platforms whose drivers already speak Arrow natively.</p>
+  </div>
+
+  <details>
+    <summary>JDBC vs ODBC — they're basically cousins</summary>
+    <div class="details-body">
+      <p>JDBC and ODBC have a large Venn diagram overlap. The core difference is the runtime: JDBC runs in the JVM (Java), ODBC is a C-based standard. They both think in <strong>rows</strong>, they both have similar API shapes (connect, prepare, execute, fetch). The performance implications differ mainly due to runtime characteristics — JVM garbage collection vs. C memory management — but from a data transfer perspective, they're fundamentally the same row-based paradigm.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>FFI boundaries — where languages meet</summary>
+    <div class="details-body">
+      <p>When Snowflake's Go SDK (<code>gosnowflake</code>) executes a query, the SQL gets translated into bytes and passed from the Go runtime across an <strong>FFI (Foreign Function Interface) boundary</strong> into Snowflake's proprietary backend. This is the invisible hand-off where your SQL leaves the open-source world and enters the vendor's closed ecosystem. Every vendor has this boundary — it's where their SDK talks to their infrastructure.</p>
+    </div>
+  </details>
+</section>
+
+<hr class="separator">
+
+<!-- ============================================================ -->
+<!-- 3. ARROW & ADBC -->
+<!-- ============================================================ -->
+<section class="section" id="arrow">
+  <div class="section-header">
+    <div class="num">3</div>
+    <h2>Apache Arrow & Why Fusion Is Arrow-Native</h2>
+  </div>
+
+  <div class="card">
+    <h3>What is Arrow?</h3>
+    <p>Apache Arrow is a <strong>columnar in-memory data format</strong>. Instead of storing data as rows (like traditional SQL thinking — one tuple across many dimensions), Arrow stores each column contiguously in memory. This is dramatically more efficient for analytical workloads because:</p>
+    <ul>
+      <li><strong>Transfer speed</strong> — columnar data compresses better and moves faster over the wire</li>
+      <li><strong>CPU efficiency</strong> — modern CPUs can vectorize operations on contiguous columnar data</li>
+      <li><strong>Zero-copy sharing</strong> — different processes/languages can share Arrow buffers without serialization</li>
+      <li><strong>No conversion tax</strong> — if the DB is columnar too, there's no row↔column conversion overhead</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h3>Record Batches — the magic of lazy assembly</h3>
+    <p>This is a term you'll hear constantly. Here's what makes Arrow's record batches special:</p>
+    <p style="margin-top:10px;">Imagine a distributed query across multiple nodes. Node A returns chunk 1, Node B returns chunk 2, Node C returns chunk 3. In older systems, you'd <strong>block</strong> — wait for all chunks to arrive, suture them into one big result, then send it. Slow.</p>
+    <p style="margin-top:10px;">Arrow says: <em>it doesn't matter that these are distinct chunks</em>. We can <strong>append them together</strong>, and when we present the data to the user, it <strong>looks and performs like one giant table</strong>. Under the hood, it could be thousands of record batches. The user never knows.</p>
+    <p style="margin-top:10px;">This is non-blocking, streaming-friendly, and one of the key reasons ADBC-based data access is so fast.</p>
+  </div>
+
+  <div class="diagram-container" style="margin-top:20px;">
+    <div style="text-align:center;margin-bottom:16px;color:var(--accent2);font-weight:600;font-size:1.05em;">Arrow Record Batch Streaming — Non-Blocking Assembly</div>
+    <svg viewBox="0 0 860 300" xmlns="http://www.w3.org/2000/svg" style="max-width:860px;margin:0 auto;display:block;" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+      <defs>
+        <marker id="arrG2" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#3fb950"/>
+        </marker>
+        <marker id="arrB2" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#58a6ff"/>
+        </marker>
+      </defs>
+
+      <!-- Distributed Nodes -->
+      <rect x="20" y="30" width="100" height="65" rx="8" fill="#1a3a5c" stroke="#2a4a6c"/>
+      <text x="70" y="55" fill="#7eb8f0" font-size="11" font-weight="600" text-anchor="middle">Node A</text>
+      <text x="70" y="72" fill="#7eb8f0" font-size="9" text-anchor="middle" opacity="0.6">chunk 1</text>
+
+      <rect x="20" y="115" width="100" height="65" rx="8" fill="#2d1a4c" stroke="#5a2a7c"/>
+      <text x="70" y="140" fill="#c4a0e8" font-size="11" font-weight="600" text-anchor="middle">Node B</text>
+      <text x="70" y="157" fill="#c4a0e8" font-size="9" text-anchor="middle" opacity="0.6">chunk 2</text>
+
+      <rect x="20" y="200" width="100" height="65" rx="8" fill="#1a4c3a" stroke="#2a6c4a"/>
+      <text x="70" y="225" fill="#7ee8b0" font-size="11" font-weight="600" text-anchor="middle">Node C</text>
+      <text x="70" y="242" fill="#7ee8b0" font-size="9" text-anchor="middle" opacity="0.6">chunk 3</text>
+
+      <!-- Arrows to record batches -->
+      <line x1="125" y1="62" x2="170" y2="62" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG2)"/>
+      <line x1="125" y1="147" x2="170" y2="147" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG2)"/>
+      <line x1="125" y1="232" x2="170" y2="232" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG2)"/>
+
+      <!-- Record Batches -->
+      <rect x="175" y="38" width="110" height="48" rx="6" fill="#1a4c3a" stroke="#2a6c4a"/>
+      <text x="230" y="58" fill="#7ee8b0" font-size="10" font-weight="600" text-anchor="middle">RecordBatch 1</text>
+      <text x="230" y="74" fill="#7ee8b0" font-size="8" text-anchor="middle" opacity="0.6">1000 rows · 4 cols</text>
+
+      <rect x="175" y="123" width="110" height="48" rx="6" fill="#1a4c3a" stroke="#2a6c4a"/>
+      <text x="230" y="143" fill="#7ee8b0" font-size="10" font-weight="600" text-anchor="middle">RecordBatch 2</text>
+      <text x="230" y="159" fill="#7ee8b0" font-size="8" text-anchor="middle" opacity="0.6">850 rows · 4 cols</text>
+
+      <rect x="175" y="208" width="110" height="48" rx="6" fill="#1a4c3a" stroke="#2a6c4a"/>
+      <text x="230" y="228" fill="#7ee8b0" font-size="10" font-weight="600" text-anchor="middle">RecordBatch 3</text>
+      <text x="230" y="244" fill="#7ee8b0" font-size="8" text-anchor="middle" opacity="0.6">1200 rows · 4 cols</text>
+
+      <!-- Streaming indicator -->
+      <text x="310" y="100" fill="#3fb950" font-size="10" text-anchor="middle" font-weight="600">stream</text>
+      <text x="310" y="115" fill="#3fb950" font-size="10" text-anchor="middle" font-weight="600">as ready</text>
+
+      <!-- Arrows to unified view -->
+      <path d="M290,62 Q340,62 350,120" stroke="#3fb950" stroke-width="2" fill="none" marker-end="url(#arrG2)"/>
+      <path d="M290,147 L350,147" stroke="#3fb950" stroke-width="2" fill="none" marker-end="url(#arrG2)"/>
+      <path d="M290,232 Q340,232 350,175" stroke="#3fb950" stroke-width="2" fill="none" marker-end="url(#arrG2)"/>
+
+      <!-- Unified logical table -->
+      <rect x="355" y="40" width="190" height="220" rx="10" fill="#161b22" stroke="#3fb950" stroke-width="2"/>
+      <text x="450" y="65" fill="#3fb950" font-size="12" font-weight="700" text-anchor="middle">Unified Logical Table</text>
+      <text x="450" y="82" fill="#8b949e" font-size="9" text-anchor="middle">3050 rows — looks like one table</text>
+
+      <!-- Show the batches stacked -->
+      <rect x="370" y="95" width="160" height="40" rx="4" fill="#1a4c3a" opacity="0.5" stroke="#2a6c4a"/>
+      <text x="450" y="119" fill="#7ee8b0" font-size="9" text-anchor="middle">Batch 1 (1000 rows)</text>
+      <rect x="370" y="140" width="160" height="35" rx="4" fill="#1a4c3a" opacity="0.4" stroke="#2a6c4a"/>
+      <text x="450" y="161" fill="#7ee8b0" font-size="9" text-anchor="middle">Batch 2 (850 rows)</text>
+      <rect x="370" y="180" width="160" height="45" rx="4" fill="#1a4c3a" opacity="0.3" stroke="#2a6c4a"/>
+      <text x="450" y="206" fill="#7ee8b0" font-size="9" text-anchor="middle">Batch 3 (1200 rows)</text>
+
+      <!-- Arrow to user -->
+      <line x1="550" y1="147" x2="600" y2="147" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrB2)"/>
+      <text x="575" y="137" fill="#58a6ff" font-size="9" text-anchor="middle" font-weight="600">lazy</text>
+
+      <!-- User sees one table -->
+      <rect x="605" y="60" width="230" height="180" rx="10" fill="rgba(88,166,255,0.06)" stroke="#58a6ff"/>
+      <text x="720" y="85" fill="#58a6ff" font-size="12" font-weight="700" text-anchor="middle">What the User Sees</text>
+
+      <!-- Table representation -->
+      <rect x="625" y="100" width="190" height="20" rx="3" fill="#58a6ff" opacity="0.15"/>
+      <text x="655" y="114" fill="#58a6ff" font-size="9" font-weight="600">id</text>
+      <text x="700" y="114" fill="#58a6ff" font-size="9" font-weight="600">name</text>
+      <text x="755" y="114" fill="#58a6ff" font-size="9" font-weight="600">amount</text>
+      <text x="800" y="114" fill="#58a6ff" font-size="9" font-weight="600">date</text>
+
+      <line x1="625" y1="122" x2="815" y2="122" stroke="#30363d"/>
+      <text x="655" y="137" fill="#8b949e" font-size="8">1</text>
+      <text x="700" y="137" fill="#8b949e" font-size="8">Alice</text>
+      <text x="755" y="137" fill="#8b949e" font-size="8">$120</text>
+      <text x="800" y="137" fill="#8b949e" font-size="8">Jan 1</text>
+
+      <text x="655" y="152" fill="#8b949e" font-size="8">2</text>
+      <text x="700" y="152" fill="#8b949e" font-size="8">Bob</text>
+      <text x="755" y="152" fill="#8b949e" font-size="8">$85</text>
+      <text x="800" y="152" fill="#8b949e" font-size="8">Jan 2</text>
+
+      <text x="720" y="170" fill="#8b949e" font-size="9" text-anchor="middle">...</text>
+
+      <text x="655" y="185" fill="#8b949e" font-size="8">3050</text>
+      <text x="700" y="185" fill="#8b949e" font-size="8">Zara</text>
+      <text x="755" y="185" fill="#8b949e" font-size="8">$210</text>
+      <text x="800" y="185" fill="#8b949e" font-size="8">Dec 31</text>
+
+      <text x="720" y="218" fill="#58a6ff" font-size="10" text-anchor="middle" font-style="italic">One seamless table. No blocking.</text>
+
+      <!-- Bottom note -->
+      <text x="430" y="288" fill="#8b949e" font-size="10" text-anchor="middle" font-style="italic">Each batch arrives independently — no waiting for all to complete. The user never knows it's multiple batches.</text>
+    </svg>
+  </div>
+
+
+  <div class="card">
+    <h3>Arrow's Universal Type System</h3>
+    <p>Every database has its own type lexicon — Snowflake's <code>VARIANT</code>, BigQuery's <code>STRUCT</code>, Postgres's <code>JSONB</code>. Arrow's type system is designed to be <strong>inclusive of all combinations</strong>. There hasn't been a single vendor type that Arrow doesn't support.</p>
+    <p style="margin-top:10px;">In fact, dbt's own engineer <span class="highlight-purple">Lucas Peiss</span> got a new type added to the Arrow standard — a timestamp-with-timezone variant that was needed for full vendor coverage. The spec is actively expanding.</p>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h3>Arrow ADBC Drivers</h3>
+      <p>Arrow ADBC is a <strong>collection of Arrow SDK interfaces</strong> — one per platform. Each driver gives you access to Arrow-native data from that specific vendor:</p>
+      <ul>
+        <li>Arrow ADBC for Snowflake</li>
+        <li>Arrow ADBC for BigQuery</li>
+        <li>Arrow ADBC for Databricks</li>
+        <li>Arrow ADBC for Redshift</li>
+        <li>Arrow ADBC for Postgres</li>
+        <li>… and growing</li>
+      </ul>
+      <p style="margin-top:10px;">If a library uses Arrow and expects you to interact via Arrow-standardized APIs, <strong>it's effectively an ADBC driver</strong> even if it doesn't brand itself as one.</p>
+    </div>
+    <div class="card">
+      <h3>SDK vs Driver — what's the difference?</h3>
+      <p><strong>SDKs</strong> are low-level libraries for engineers — basically the same as a higher-level connector. Examples: <code>gosnowflake</code>, Snowflake Python connector.</p>
+      <p style="margin-top:10px;"><strong>Drivers</strong> are a set of standard database operating protocols you don't want to think hard about. "I want to execute a statement" — there's a ton of engineering behind that. The driver abstracts it.</p>
+      <p style="margin-top:10px;">Most companies live at the driver level. dbt pushes deeper into the SDK layer to optimize, fix bugs, and tune performance. That's the difference.</p>
+    </div>
+  </div>
+
+  <details>
+    <summary>PyArrow in Snowflake's Python connector — why it matters</summary>
+    <div class="details-body">
+      <p>Snowflake's Python connector has <strong>PyArrow built right in</strong>. This means it can natively return Arrow record batches without going through JDBC or ODBC at all. This is significant because it shows the industry trend — even vendor SDKs are adopting Arrow as a first-class data transfer format, validating dbt Fusion's Arrow-native architecture.</p>
+    </div>
+  </details>
+</section>
+
+<hr class="separator">
+
+<!-- ============================================================ -->
+<!-- 4. SDF FRONTEND -->
+<!-- ============================================================ -->
+<section class="section" id="sdf">
+  <div class="section-header">
+    <div class="num">4</div>
+    <h2>SDF Frontend — The Rosetta Stone</h2>
+  </div>
+
+  <div class="card">
+    <h3>What it does</h3>
+    <p>The SDF frontend is the layer that takes vendor-specific SQL dialects and translates their types into Arrow. Think of it as the <strong>Rosetta Stone</strong> between Snowflake's type system, BigQuery's type system, and the universal Arrow type system.</p>
+    <p style="margin-top: 12px;">But it goes far beyond type translation. The SDF frontend also understands <strong>which operations are supported on each platform</strong>, dialect-specific syntax quirks, and the true semantic meaning of SQL across dialects. This is where the heavy compiler work lives — parsing SQL, <strong>binding</strong> identifiers to their meaning, validating against dialect rules, and performing type conversions.</p>
+  </div>
+
+  <div class="card">
+    <h3>Binding — understanding the "true meaning" of SQL</h3>
+    <p>The translation between SQL syntax and the <strong>logical plan</strong> (what the query actually means) is called <strong>binding</strong>. The SDF frontend has a binder for every supported platform, and this is critical because the same SQL can mean completely different things across dialects:</p>
+
+    <div class="code"><span class="kw">SELECT</span> <span class="str">"abc"</span> <span class="kw">FROM</span> my_table</div>
+
+    <p style="margin-top:10px;"><strong>In BigQuery:</strong> <code>"abc"</code> means <em>the column named <code>abc</code></em> from <code>my_table</code>. Its type depends on the table — could be a date, int, string, anything.</p>
+    <p style="margin-top:8px;"><strong>In Trino:</strong> <code>"abc"</code> means <em>the string literal <code>abc</code></em>. It doesn't look up anything in <code>my_table</code> at all. Its type is always <code>VARCHAR</code>.</p>
+
+    <p style="margin-top:12px;">This binding capability enables <strong>type checking and advanced type inference</strong> across all supported platforms, and is what powers most of the <strong>LSP</strong> (Language Server Protocol) — providing autocomplete, error highlighting, and go-to-definition in your editor.</p>
+  </div>
+
+  <div class="card">
+    <h3>Cross-dialect validation — the "adapter name" trick</h3>
+    <p>This is the capability that enables <strong>migration detection</strong>. When you set your adapter to "Snowflake," the SDF frontend validates your SQL is valid Snowflake. Switch it to "Databricks" and it tells you exactly which models are <em>not</em> valid for Databricks.</p>
+    <p style="margin-top:10px;">This is possible because the binding layer understands the type compatibility and incompatibility between platforms for any given chunk of SQL — not just the types, but also which operations, functions, and syntax patterns are valid on each platform. It's powered by a very complicated type system and compiler infrastructure.</p>
+  </div>
+
+
+  <div class="diagram-container" style="margin-top:20px;margin-bottom:20px;">
+    <div style="text-align:center;margin-bottom:16px;color:var(--accent2);font-weight:600;font-size:1.05em;">SDF Frontend — Cross-Dialect Type Translation</div>
+    <svg viewBox="0 0 820 280" xmlns="http://www.w3.org/2000/svg" style="max-width:820px;margin:0 auto;display:block;" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+      <defs>
+        <marker id="arrG7" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#3fb950"/>
+        </marker>
+      </defs>
+
+      <!-- Vendor SQL dialects on the left -->
+      <rect x="20" y="20" width="160" height="50" rx="8" fill="#1a3a5c" stroke="#2a4a6c"/>
+      <text x="100" y="42" fill="#7eb8f0" font-size="10" font-weight="700" text-anchor="middle">Snowflake SQL</text>
+      <text x="100" y="58" fill="#58a6ff" font-size="8" text-anchor="middle" opacity="0.7">VARCHAR · VARIANT · TIMESTAMP_TZ</text>
+
+      <rect x="20" y="82" width="160" height="50" rx="8" fill="#2d1a4c" stroke="#5a2a7c"/>
+      <text x="100" y="104" fill="#c4a0e8" font-size="10" font-weight="700" text-anchor="middle">BigQuery SQL</text>
+      <text x="100" y="120" fill="#d2a8ff" font-size="8" text-anchor="middle" opacity="0.7">STRING · STRUCT · ARRAY · GEOGRAPHY</text>
+
+      <rect x="20" y="144" width="160" height="50" rx="8" fill="#4c3a1a" stroke="#7c5a2a"/>
+      <text x="100" y="166" fill="#f0b87e" font-size="10" font-weight="700" text-anchor="middle">Databricks SQL</text>
+      <text x="100" y="182" fill="#f0883e" font-size="8" text-anchor="middle" opacity="0.7">STRING · MAP · DECIMAL · BINARY</text>
+
+      <rect x="20" y="206" width="160" height="50" rx="8" fill="#4c1a3a" stroke="#7c2a4a"/>
+      <text x="100" y="228" fill="#f07eb8" font-size="10" font-weight="700" text-anchor="middle">Postgres SQL</text>
+      <text x="100" y="244" fill="#f778ba" font-size="8" text-anchor="middle" opacity="0.7">TEXT · JSONB · TIMESTAMPTZ · UUID</text>
+
+      <!-- Arrows to SDF -->
+      <line x1="185" y1="45" x2="280" y2="130" stroke="#7eb8f0" stroke-width="1.5" marker-end="url(#arrG7)"/>
+      <line x1="185" y1="107" x2="280" y2="135" stroke="#c4a0e8" stroke-width="1.5" marker-end="url(#arrG7)"/>
+      <line x1="185" y1="169" x2="280" y2="145" stroke="#f0b87e" stroke-width="1.5" marker-end="url(#arrG7)"/>
+      <line x1="185" y1="231" x2="280" y2="150" stroke="#f07eb8" stroke-width="1.5" marker-end="url(#arrG7)"/>
+
+      <!-- SDF Frontend (the Rosetta Stone) -->
+      <rect x="285" y="70" width="210" height="140" rx="12" fill="#1a4c3a" stroke="#3fb950" stroke-width="2"/>
+      <text x="390" y="98" fill="#7ee8b0" font-size="14" font-weight="700" text-anchor="middle">SDF Frontend</text>
+      <text x="390" y="118" fill="#3fb950" font-size="10" text-anchor="middle" opacity="0.7">"The Rosetta Stone"</text>
+
+      <line x1="310" y1="130" x2="470" y2="130" stroke="#3fb950" stroke-width="0.5" opacity="0.3"/>
+
+      <text x="390" y="150" fill="#8b949e" font-size="9" text-anchor="middle">SQL Parsing</text>
+      <text x="390" y="165" fill="#8b949e" font-size="9" text-anchor="middle">Dialect Validation</text>
+      <text x="390" y="180" fill="#8b949e" font-size="9" text-anchor="middle">Type Conversion</text>
+      <text x="390" y="195" fill="#3fb950" font-size="9" text-anchor="middle" font-weight="600">Migration Detection</text>
+
+      <!-- Arrows to Arrow types -->
+      <line x1="500" y1="140" x2="560" y2="70" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG7)"/>
+      <line x1="500" y1="140" x2="560" y2="120" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG7)"/>
+      <line x1="500" y1="140" x2="560" y2="170" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG7)"/>
+      <line x1="500" y1="140" x2="560" y2="220" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG7)"/>
+
+      <!-- Arrow type system -->
+      <rect x="565" y="35" width="230" height="220" rx="12" fill="rgba(88,166,255,0.06)" stroke="#58a6ff" stroke-width="2"/>
+      <text x="680" y="58" fill="#58a6ff" font-size="13" font-weight="700" text-anchor="middle">Apache Arrow Types</text>
+      <text x="680" y="74" fill="#8b949e" font-size="8" text-anchor="middle">Universal · Language-agnostic</text>
+
+      <rect x="585" y="88" width="190" height="22" rx="4" fill="rgba(88,166,255,0.1)" stroke="#58a6ff" stroke-opacity="0.3"/>
+      <text x="680" y="103" fill="#7eb8f0" font-size="9" text-anchor="middle">Utf8 (strings)</text>
+
+      <rect x="585" y="116" width="190" height="22" rx="4" fill="rgba(88,166,255,0.1)" stroke="#58a6ff" stroke-opacity="0.3"/>
+      <text x="680" y="131" fill="#7eb8f0" font-size="9" text-anchor="middle">Struct / List (nested)</text>
+
+      <rect x="585" y="144" width="190" height="22" rx="4" fill="rgba(88,166,255,0.1)" stroke="#58a6ff" stroke-opacity="0.3"/>
+      <text x="680" y="159" fill="#7eb8f0" font-size="9" text-anchor="middle">Timestamp(tz) / Date32</text>
+
+      <rect x="585" y="172" width="190" height="22" rx="4" fill="rgba(88,166,255,0.1)" stroke="#58a6ff" stroke-opacity="0.3"/>
+      <text x="680" y="187" fill="#7eb8f0" font-size="9" text-anchor="middle">Decimal128(p,s) / Int64</text>
+
+      <rect x="585" y="200" width="190" height="22" rx="4" fill="rgba(88,166,255,0.1)" stroke="#58a6ff" stroke-opacity="0.3"/>
+      <text x="680" y="215" fill="#7eb8f0" font-size="9" text-anchor="middle">Boolean / Binary / LargeUtf8</text>
+
+      <text x="680" y="245" fill="#58a6ff" font-size="8" text-anchor="middle" font-style="italic">Every vendor type maps to Arrow.</text>
+
+      <!-- Bottom note -->
+      <rect x="115" y="265" width="570" height="12" rx="3" fill="none"/>
+      <text x="400" y="275" fill="#8b949e" font-size="9" text-anchor="middle" font-style="italic">Switch adapter target → SDF validates your SQL is compatible with the new dialect automatically</text>
+    </svg>
+  </div>
+
+  <details>
+    <summary>Dialect files — where quoting rules and escape chars live</summary>
+    <div class="details-body">
+      <p>Each dialect (Snowflake, Redshift, BigQuery, Postgres, etc.) has its own configuration in the open-source SDF dialect crate. These define quoting rules, escape characters, how annotations are scanned in SQL, and default column behaviors. If you were building an adapter for a new platform, you'd start by scaffolding a dialect file with your platform's specific rules.</p>
+      <p style="margin-top:8px;">The dialect files are in the <code>sdf-dialect</code> crate within the dbt-fusion repo. They're open source.</p>
+      <p style="margin-top:8px;"><strong>Dialect reuse for Postgres clones:</strong> If your platform is a Postgres wire-compatible database (e.g., CockroachDB, Aurora Postgres, AlloyDB), you can literally set <code>dialect: Postgres</code> in your adapter config and inherit the entire Postgres dialect — quoting, escaping, type mappings, everything. You only need to override the specific behaviors where your platform diverges. This dramatically reduces the effort for Postgres-family adapters.</p>
+    </div>
+  </details>
+
+  <div class="flow">
+    <div class="flow-item">Snowflake <code>VARCHAR</code></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-item" style="border-color:var(--accent2);">SDF Frontend</div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-item">Arrow <code>Utf8</code></div>
+  </div>
+  <div class="flow">
+    <div class="flow-item">BigQuery <code>STRUCT</code></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-item" style="border-color:var(--accent2);">SDF Frontend</div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-item">Arrow <code>Struct</code></div>
+  </div>
+  <div class="flow">
+    <div class="flow-item">Snowflake <code>TIMESTAMP_TZ</code></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-item" style="border-color:var(--accent2);">SDF Frontend</div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-item">Arrow <code>Timestamp(tz)</code></div>
+  </div>
+</section>
+
+<hr class="separator">
+
+<!-- ============================================================ -->
+<!-- 5. AGATE BRIDGE -->
+<!-- ============================================================ -->
+<section class="section" id="agate">
+  <div class="section-header">
+    <div class="num">5</div>
+    <h2>dbt-agate Crate — The Edge Conversion</h2>
+  </div>
+
+  <div class="card">
+    <h3>Why it exists</h3>
+    <p>dbt historically thinks in terms of <strong>Agate tables</strong> — a Python tabular data library that represents data as rows. Many parts of dbt's internals still expect row-based data. The dbt-agate crate is the bridge that converts Arrow columnar data into Agate rows.</p>
+    <p style="margin-top:10px;">This is described as "some of the hardest code I've ever read at a job." It recursively walks each column value, checks its Arrow type (Date32, Int64, Utf8, nested Struct, etc.), and maps it to the corresponding Agate type.</p>
+  </div>
+
+  <div class="card">
+    <h3>Broader Rust reimplementation effort</h3>
+    <p>The dbt-agate crate is part of a <strong>much broader effort</strong> to reimplement Python functionality in Rust so that dbt Fusion's runtime behaves identically to dbt Core. The team has had to build Rust reimplementations of:</p>
+    <ul>
+      <li><strong>Agate</strong> — the tabular data library (row representation, type coercion)</li>
+      <li><strong>Jinja</strong> — template rendering via <code>minijinja</code></li>
+      <li><strong>CSV parsing</strong> — matching Python's csv module behavior exactly</li>
+      <li><strong>Indexed maps</strong> — preserving insertion-order semantics</li>
+      <li>… and more</li>
+    </ul>
+    <p style="margin-top:10px;">The goal isn't just performance — it's <strong>behavioral compatibility</strong>. Fusion must produce the same output as Core for the same input, down to edge cases in how Python libraries handle things like type coercion, quoting, and whitespace. This is what makes the reimplementation effort so painstaking.</p>
+  </div>
+
+  <div class="warn">
+    <div class="warn-label">Key performance insight</div>
+    <p>This conversion <strong>only happens when the customer actually needs rows</strong>. If you pull a dataset but only need 17 rows, you don't convert the whole thing. This is <strong>lazy loading</strong> — a pervasive pattern in Fusion. The mantra is: "stay Arrow native until the edge of the compute."</p>
+  </div>
+
+  <details>
+    <summary>Will Agate go away?</summary>
+    <div class="details-body">
+      <p>There's hope it will change over time. The ideal future is that dbt's internals also think in Arrow, eliminating this conversion entirely. But for now, Agate tables are a reality of the dbt ecosystem, and the dbt-agate crate is the necessary bridge.</p>
+    </div>
+  </details>
+</section>
+
+<hr class="separator">
+
+<!-- ============================================================ -->
+<!-- 6. ADAPTER ARCHITECTURE -->
+<!-- ============================================================ -->
+<section class="section" id="adapters">
+  <div class="section-header">
+    <div class="num">6</div>
+    <h2>Adapter Architecture — From Inheritance to Verticalization</h2>
+  </div>
+
+  <div class="card">
+    <h3>The old way (dbt Core) — Java-style Inheritance</h3>
+    <p>In dbt Core, adapters are built through <strong>deep inheritance chains</strong>: <code>BaseAdapter → SQLAdapter → SnowflakeAdapter</code>. Each layer overrides methods from the parent. This leads to:</p>
+    <ul>
+      <li>Massive boilerplate for new adapters</li>
+      <li>Hard to trace which behavior comes from which layer (indirection hell)</li>
+      <li>Code duplication across adapter implementations</li>
+      <li>Amorphous — unclear where to edit to change behavior</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h3>The new way (Fusion) — Verticalized Pattern Matching</h3>
+    <p>Fusion uses Rust's <strong>match expressions</strong> on an <code>AdapterType</code> enum. Instead of inheritance, you have a single function with branches per platform:</p>
+
+    <div class="code"><span class="kw">fn</span> <span class="fn">valid_incremental_strategies</span>(adapter: &<span class="type">AdapterType</span>) -> <span class="type">Vec</span>&lt;<span class="type">Strategy</span>&gt; {
+    <span class="kw">match</span> adapter {
+        <span class="type">AdapterType</span>::<span class="val">Snowflake</span>  => <span class="fn">snowflake_strategies</span>(),
+        <span class="type">AdapterType</span>::<span class="val">BigQuery</span>   => <span class="fn">bigquery_strategies</span>(),
+        <span class="type">AdapterType</span>::<span class="val">Databricks</span> => <span class="fn">databricks_strategies</span>(),
+        <span class="type">AdapterType</span>::<span class="val">Spark</span>      => <span class="fn">databricks_strategies</span>(), <span class="cmt">// reuse!</span>
+        <span class="type">AdapterType</span>::<span class="val">Postgres</span>   => <span class="fn">postgres_strategies</span>(),
+        <span class="type">AdapterType</span>::<span class="val">Redshift</span>   => <span class="fn">redshift_strategies</span>(),
+    }
+}</div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h3>Why this is beautiful</h3>
+      <ul>
+        <li><strong>Reuse is explicit</strong> — Spark can point to the same code as Databricks where behavior matches</li>
+        <li><strong>Differences are obvious</strong> — when platforms diverge, you see it right in the match arm</li>
+        <li><strong>Compiler enforces completeness</strong> — add a new AdapterType variant and Rust tells you every function you missed</li>
+        <li><strong>No indirection</strong> — you see all platforms' behavior in one place</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Current transitional state</h3>
+      <p>The code is between two architectures:</p>
+      <ul>
+        <li><code>base_adapter</code> — old inheritance style (being removed)</li>
+        <li><code>typed_adapter</code> — new verticalized style (the future)</li>
+        <li><code>bridge_adapter</code> — glue between old and new</li>
+      </ul>
+      <p style="margin-top:10px;">Goal: eventually eliminate <code>base_adapter</code> and <code>bridge_adapter</code> entirely. Everything will be <code>typed_adapter</code> with pattern matches.</p>
+      <p style="margin-top:10px;">Similarly, <code>BaseRelation</code> will eventually become one verticalized relation type.</p>
+    </div>
+  </div>
+
+  <div class="card" style="border-color: var(--accent2); margin-top: 16px;">
+    <h3 style="color: var(--accent2);">The Long-Term Vision — Platform-Agnostic Fusion + Jinja as Glue</h3>
+    <p>Verticalization is the current step, but there's a <strong>bigger goal</strong> (long-term, at least 2 years out). The vision is to move a lot of functionality <em>away from Fusion's Rust code</em> and into <strong>ADBC drivers + Jinja macros</strong>. The aim is to keep Fusion code <strong>platform-agnostic</strong> as much as possible, and add ways for Jinja code to access high-performance primitives via ADBC.</p>
+
+    <p style="margin-top:12px;">The key idea is <strong>unification</strong>:</p>
+    <ul>
+      <li><strong>dbt Core (today):</strong> Fragmented environment — each adapter was implemented in its own way, using its own macros and with a bunch of custom code</li>
+      <li><strong>dbt Fusion (the goal):</strong> Unify adapters into a <strong>common set of primitives</strong> that can be called from macros. All primitives are high-performance and implemented in Fusion or ADBC</li>
+    </ul>
+
+    <p style="margin-top:12px;">This will allow people to write <strong>custom adapters by providing custom Jinja macros and an ADBC driver</strong> for the high-performance code — no Fusion (Rust) code needed.</p>
+
+    <div class="insight" style="margin-top:16px;">
+      <div class="insight-label">The PyTorch / NumPy Analogy</div>
+      <p>Think of it like PyTorch, Pandas, NumPy, or any other high-performance Python library. The Python code is lightweight <strong>"glue"</strong> for the real meaty, high-performance code (usually in C++). The vision for dbt Fusion is the same: <strong>Jinja becomes the lightweight glue</strong> for the heavyweight (and fast) Fusion + ADBC code underneath. This is still far from reality, but it's the north star.</p>
+    </div>
+  </div>
+
+
+  <div class="diagram-container" style="margin-top:24px;">
+    <div style="text-align:center;margin-bottom:16px;color:var(--accent);font-weight:600;font-size:1.05em;">Architecture Pattern: Inheritance (Core) vs Verticalization (Fusion)</div>
+    <svg viewBox="0 0 880 380" xmlns="http://www.w3.org/2000/svg" style="max-width:880px;margin:0 auto;display:block;" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+      <defs>
+        <marker id="arrR3" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#f85149"/>
+        </marker>
+        <marker id="arrG3" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#3fb950"/>
+        </marker>
+      </defs>
+
+      <!-- LEFT: Inheritance tree -->
+      <text x="200" y="25" fill="#f85149" font-size="14" font-weight="700" text-anchor="middle">dbt Core — Inheritance Chain</text>
+
+      <!-- BaseAdapter -->
+      <rect x="120" y="42" width="160" height="44" rx="8" fill="#4c1a1a" stroke="#7c3a3a" stroke-width="2"/>
+      <text x="200" y="60" fill="#f0887e" font-size="11" font-weight="700" text-anchor="middle">BaseAdapter</text>
+      <text x="200" y="76" fill="#f85149" font-size="8" text-anchor="middle" opacity="0.7">114 methods · 2,049 lines</text>
+
+      <!-- SQLAdapter -->
+      <line x1="200" y1="86" x2="200" y2="100" stroke="#f85149" stroke-width="1.5" marker-end="url(#arrR3)"/>
+      <rect x="120" y="106" width="160" height="44" rx="8" fill="#3c1515" stroke="#6c2a2a"/>
+      <text x="200" y="124" fill="#f0887e" font-size="11" font-weight="600" text-anchor="middle">SQLAdapter</text>
+      <text x="200" y="140" fill="#f85149" font-size="8" text-anchor="middle" opacity="0.7">23 methods · 286 lines</text>
+
+      <!-- Snowflake, Postgres, Redshift -->
+      <line x1="160" y1="150" x2="80" y2="175" stroke="#f85149" stroke-width="1.5" marker-end="url(#arrR3)"/>
+      <line x1="200" y1="150" x2="200" y2="175" stroke="#f85149" stroke-width="1.5" marker-end="url(#arrR3)"/>
+      <line x1="240" y1="150" x2="320" y2="175" stroke="#f85149" stroke-width="1.5" marker-end="url(#arrR3)"/>
+
+      <rect x="20" y="180" width="120" height="38" rx="6" fill="#2c1010" stroke="#5c2020"/>
+      <text x="80" y="200" fill="#f0887e" font-size="9" font-weight="600" text-anchor="middle">SnowflakeAdapter</text>
+      <text x="80" y="212" fill="#f85149" font-size="7" text-anchor="middle" opacity="0.6">31 methods</text>
+
+      <rect x="150" y="180" width="100" height="38" rx="6" fill="#2c1010" stroke="#5c2020"/>
+      <text x="200" y="200" fill="#f0887e" font-size="9" font-weight="600" text-anchor="middle">PostgresAdapter</text>
+
+      <rect x="260" y="180" width="120" height="38" rx="6" fill="#2c1010" stroke="#5c2020"/>
+      <text x="320" y="200" fill="#f0887e" font-size="9" font-weight="600" text-anchor="middle">RedshiftAdapter</text>
+
+      <!-- BigQuery special case - crosses hierarchy -->
+      <line x1="200" y1="86" x2="90" y2="255" stroke="#f85149" stroke-width="1.5" stroke-dasharray="6,3"/>
+      <rect x="20" y="245" width="140" height="48" rx="6" fill="#4c1a1a" stroke="#f85149" stroke-dasharray="4,2"/>
+      <text x="90" y="263" fill="#f85149" font-size="9" font-weight="700" text-anchor="middle">BigQueryAdapter</text>
+      <text x="90" y="278" fill="#f85149" font-size="7" text-anchor="middle" opacity="0.7">⚠ skips SQLAdapter!</text>
+      <text x="90" y="289" fill="#f85149" font-size="7" text-anchor="middle" opacity="0.6">50+ methods · 1,900 lines</text>
+
+      <!-- Problem callouts -->
+      <rect x="20" y="310" width="380" height="55" rx="8" fill="rgba(248,81,73,0.06)" stroke="#f85149" stroke-opacity="0.2"/>
+      <text x="210" y="330" fill="#f85149" font-size="10" text-anchor="middle">❌ "Which layer does this method come from?"</text>
+      <text x="210" y="346" fill="#f85149" font-size="10" text-anchor="middle">❌ BigQuery can't fit the inheritance model</text>
+      <text x="210" y="362" fill="#f85149" font-size="9" text-anchor="middle" opacity="0.7">❌ New adapters require massive boilerplate</text>
+
+      <!-- Divider -->
+      <line x1="435" y1="15" x2="435" y2="375" stroke="#30363d" stroke-width="1" stroke-dasharray="4,4"/>
+
+      <!-- RIGHT: Verticalization -->
+      <text x="670" y="25" fill="#3fb950" font-size="14" font-weight="700" text-anchor="middle">dbt Fusion — Verticalized Dispatch</text>
+
+      <!-- AdapterType enum -->
+      <rect x="590" y="42" width="160" height="44" rx="8" fill="#1a4c3a" stroke="#2a6c4a" stroke-width="2"/>
+      <text x="670" y="60" fill="#7ee8b0" font-size="11" font-weight="700" text-anchor="middle">AdapterType enum</text>
+      <text x="670" y="76" fill="#3fb950" font-size="8" text-anchor="middle" opacity="0.7">7 variants · exhaustive match</text>
+
+      <!-- Function boxes with match arms -->
+      <line x1="670" y1="86" x2="670" y2="100" stroke="#3fb950" stroke-width="1.5"/>
+
+      <!-- Function 1 -->
+      <rect x="465" y="105" width="410" height="80" rx="8" fill="#162b22" stroke="#2a6c4a"/>
+      <text x="670" y="123" fill="#7ee8b0" font-size="10" font-weight="700" text-anchor="middle">fn valid_incremental_strategies(adapter)</text>
+
+      <!-- Match arms as colored blocks -->
+      <rect x="478" y="133" width="58" height="20" rx="4" fill="#58a6ff" opacity="0.2" stroke="#58a6ff" stroke-opacity="0.4"/>
+      <text x="507" y="147" fill="#58a6ff" font-size="7" text-anchor="middle">Snowflake</text>
+
+      <rect x="542" y="133" width="52" height="20" rx="4" fill="#d2a8ff" opacity="0.2" stroke="#d2a8ff" stroke-opacity="0.4"/>
+      <text x="568" y="147" fill="#d2a8ff" font-size="7" text-anchor="middle">BigQuery</text>
+
+      <rect x="600" y="133" width="80" height="20" rx="4" fill="#f0883e" opacity="0.2" stroke="#f0883e" stroke-opacity="0.4"/>
+      <text x="640" y="147" fill="#f0883e" font-size="7" text-anchor="middle">Databricks|Spark</text>
+
+      <rect x="686" y="133" width="55" height="20" rx="4" fill="#f778ba" opacity="0.2" stroke="#f778ba" stroke-opacity="0.4"/>
+      <text x="713" y="147" fill="#f778ba" font-size="7" text-anchor="middle">Postgres</text>
+
+      <rect x="747" y="133" width="53" height="20" rx="4" fill="#f0887e" opacity="0.2" stroke="#f0887e" stroke-opacity="0.4"/>
+      <text x="773" y="147" fill="#f0887e" font-size="7" text-anchor="middle">Redshift</text>
+
+      <rect x="806" y="133" width="57" height="20" rx="4" fill="#9090d0" opacity="0.2" stroke="#9090d0" stroke-opacity="0.4"/>
+      <text x="834" y="147" fill="#9090d0" font-size="7" text-anchor="middle">Salesforce</text>
+
+      <text x="670" y="175" fill="#3fb950" font-size="8" text-anchor="middle" opacity="0.6">↑ Reuse: Spark points to Databricks code. All platforms visible in one place.</text>
+
+      <!-- Function 2 -->
+      <rect x="465" y="195" width="410" height="55" rx="8" fill="#162b22" stroke="#2a6c4a"/>
+      <text x="670" y="213" fill="#7ee8b0" font-size="10" font-weight="700" text-anchor="middle">fn list_schemas(adapter)</text>
+      <rect x="478" y="222" width="58" height="18" rx="4" fill="#58a6ff" opacity="0.15"/>
+      <rect x="542" y="222" width="52" height="18" rx="4" fill="#d2a8ff" opacity="0.15"/>
+      <rect x="600" y="222" width="80" height="18" rx="4" fill="#f0883e" opacity="0.15"/>
+      <rect x="686" y="222" width="110" height="18" rx="4" fill="#f778ba" opacity="0.15"/>
+
+      <!-- Function 3 -->
+      <rect x="465" y="260" width="410" height="55" rx="8" fill="#162b22" stroke="#2a6c4a"/>
+      <text x="670" y="278" fill="#7ee8b0" font-size="10" font-weight="700" text-anchor="middle">fn execute(adapter, sql)</text>
+      <rect x="478" y="287" width="58" height="18" rx="4" fill="#58a6ff" opacity="0.15"/>
+      <rect x="542" y="287" width="52" height="18" rx="4" fill="#d2a8ff" opacity="0.15"/>
+      <rect x="600" y="287" width="80" height="18" rx="4" fill="#f0883e" opacity="0.15"/>
+      <rect x="686" y="287" width="55" height="18" rx="4" fill="#f778ba" opacity="0.15"/>
+      <rect x="747" y="287" width="53" height="18" rx="4" fill="#f0887e" opacity="0.15"/>
+      <rect x="806" y="287" width="57" height="18" rx="4" fill="#9090d0" opacity="0.15"/>
+
+      <!-- Benefit callouts -->
+      <rect x="465" y="325" width="410" height="50" rx="8" fill="rgba(63,185,80,0.06)" stroke="#3fb950" stroke-opacity="0.2"/>
+      <text x="670" y="345" fill="#3fb950" font-size="10" text-anchor="middle">✓ All platforms visible per function · ✓ Compiler enforces completeness</text>
+      <text x="670" y="362" fill="#3fb950" font-size="10" text-anchor="middle">✓ BigQuery is just another match arm · ✓ Reuse is explicit, not hidden</text>
+    </svg>
+  </div>
+
+  <details>
+    <summary>Real example — the Spark adapter PR</summary>
+    <div class="details-body">
+      <p>Lucas merged a PR to add Spark support. The pattern was simple and repeated:</p>
+      <p style="margin-top:8px;">1. Where Spark behaves like Databricks → just add <code>| AdapterType::Spark</code> to the existing Databricks arm</p>
+      <p>2. Where Spark differs → factor out separate arms for Spark and Databricks</p>
+      <p>3. Repeat across all the match-based functions</p>
+      <p style="margin-top:8px;">Everything is already scaffolded. The new adapter author just follows the recipe. And since Rust is statically typed, the compiler is your guide — it won't let you forget a function.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Adapter creation lifecycle — from target to adapter class</summary>
+    <div class="details-body">
+      <p>The adapter doesn't just exist — it's <strong>constructed at runtime</strong> based on your project's target configuration. The lifecycle looks like this:</p>
+      <p style="margin-top:8px;">1. <strong>Metadata load</strong> — dbt reads your <code>profiles.yml</code> / target config to determine which adapter type you need</p>
+      <p>2. <strong>Compile / parse phase</strong> — the Jinja SQL is compiled and validated. During <code>dbt parse</code>, the adapter operates in <strong>Parse Mode</strong> (recording calls without executing)</p>
+      <p>3. <strong>Adapter class instantiation</strong> — based on the target type, the correct adapter variant is constructed. The <code>AdapterType</code> enum is resolved, and the matching <code>TypedBaseAdapter</code> implementation is wired in</p>
+      <p>4. <strong>Connection establishment</strong> — XDBC connects to the target database using the appropriate driver and credentials</p>
+      <p style="margin-top:8px;">This sequence means the adapter is always <strong>derived from the target</strong> — you never manually pick an adapter class. Change your target, and the entire adapter stack adjusts.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>The execute function — where it gets intense</summary>
+    <div class="details-body">
+      <p>The <code>execute</code> function is one of the more complex match sites. It kicks off SQL execution, routes to the right driver/SDK, and handles adapter-specific concerns. Some adapters (like Salesforce) need entirely custom execution paths. Others share most of the logic with small branches for platform-specific quirks.</p>
+      <p style="margin-top:8px;">Other examples of dispatched functions: <code>add_query</code> (BigQuery doesn't support it, everyone else does), Python job handling (Databricks has specific rules), and DDL generation.</p>
+    </div>
+  </details>
+</section>
+
+<hr class="separator">
+
+<!-- ============================================================ -->
+<!-- 6B. TRAIT HIERARCHY (from DeepWiki) -->
+<!-- ============================================================ -->
+<section class="section" id="traits">
+  <div class="section-header">
+    <div class="num" style="background:var(--accent3);">6b</div>
+    <h2>Trait Hierarchy — The Three Layers</h2>
+  </div>
+
+  <p style="color:var(--text-muted); margin-bottom:20px;">The adapter system is built on three core Rust traits that provide different levels of abstraction. Understanding these is key to navigating the codebase.</p>
+
+  <div class="warn">
+    <div class="warn-label">Note: This section is somewhat outdated</div>
+    <p>The three-trait hierarchy described below reflects the current transitional state. The long-term plan is to <strong>delete all these traits</strong> in favor of <strong>one unified <code>Adapter</code> trait</strong> — dramatically simplifying the codebase. Until then, this is what you'll encounter when reading the code.</p>
+  </div>
+
+  <div class="diagram-container" style="margin-top:20px;margin-bottom:20px;">
+    <div style="text-align:center;margin-bottom:16px;color:var(--accent3);font-weight:600;font-size:1.05em;">Adapter Trait Hierarchy &amp; Data Flow</div>
+    <svg viewBox="0 0 820 340" xmlns="http://www.w3.org/2000/svg" style="max-width:820px;margin:0 auto;display:block;" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+      <defs>
+        <marker id="arrP4" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#d2a8ff"/>
+        </marker>
+        <marker id="arrO4" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#f0883e"/>
+        </marker>
+        <marker id="arrB4" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#58a6ff"/>
+        </marker>
+      </defs>
+
+      <!-- Jinja World -->
+      <rect x="20" y="20" width="200" height="80" rx="10" fill="#2d1a4c" stroke="#5a2a7c" stroke-width="2"/>
+      <text x="120" y="48" fill="#c4a0e8" font-size="13" font-weight="700" text-anchor="middle">Jinja Templates</text>
+      <text x="120" y="66" fill="#c4a0e8" font-size="9" text-anchor="middle" opacity="0.7">{{ adapter.execute(sql) }}</text>
+      <text x="120" y="80" fill="#c4a0e8" font-size="9" text-anchor="middle" opacity="0.7">{{ adapter.get_relation() }}</text>
+      <text x="120" y="92" fill="#d2a8ff" font-size="8" text-anchor="middle" opacity="0.5">minijinja::Value (untyped)</text>
+
+      <!-- Arrow to dispatch -->
+      <line x1="225" y1="60" x2="280" y2="60" stroke="#d2a8ff" stroke-width="2" marker-end="url(#arrP4)"/>
+      <text x="253" y="52" fill="#d2a8ff" font-size="8" text-anchor="middle">dispatch</text>
+
+      <!-- funcs.rs dispatcher -->
+      <rect x="285" y="25" width="180" height="70" rx="8" fill="#231540" stroke="#4a2870"/>
+      <text x="375" y="48" fill="#d2a8ff" font-size="11" font-weight="700" text-anchor="middle">dispatch_adapter_calls()</text>
+      <text x="375" y="64" fill="#d2a8ff" font-size="8" text-anchor="middle" opacity="0.6">funcs.rs — parses args,</text>
+      <text x="375" y="76" fill="#d2a8ff" font-size="8" text-anchor="middle" opacity="0.6">matches method name strings</text>
+
+      <!-- Arrow to BridgeAdapter -->
+      <line x1="375" y1="100" x2="375" y2="125" stroke="#f0883e" stroke-width="2" marker-end="url(#arrO4)"/>
+
+      <!-- BridgeAdapter -->
+      <rect x="255" y="130" width="240" height="70" rx="10" fill="#4c3a1a" stroke="#7c5a2a" stroke-width="2"/>
+      <text x="375" y="152" fill="#f0b87e" font-size="12" font-weight="700" text-anchor="middle">BridgeAdapter</text>
+      <text x="375" y="168" fill="#f0883e" font-size="9" text-anchor="middle" opacity="0.7">Converts minijinja::Value → Rust types</text>
+      <text x="375" y="182" fill="#f0883e" font-size="9" text-anchor="middle" opacity="0.7">Routes: Parse Mode ↔ Execute Mode</text>
+
+      <!-- Parse Mode branch -->
+      <line x1="310" y1="200" x2="250" y2="235" stroke="#f0883e" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrO4)"/>
+      <rect x="150" y="240" width="170" height="50" rx="8" fill="#3a2a10" stroke="#5a4020"/>
+      <text x="235" y="262" fill="#f0b87e" font-size="10" font-weight="600" text-anchor="middle">ParseAdapterState</text>
+      <text x="235" y="278" fill="#f0883e" font-size="8" text-anchor="middle" opacity="0.6">Records calls, returns stubs</text>
+      <text x="250" y="232" fill="#f0883e" font-size="8" text-anchor="middle">parse mode</text>
+
+      <!-- Execute Mode branch -->
+      <line x1="440" y1="200" x2="500" y2="235" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrB4)"/>
+      <text x="500" y="222" fill="#58a6ff" font-size="8" text-anchor="middle">execute mode</text>
+
+      <!-- TypedBaseAdapter -->
+      <rect x="410" y="240" width="220" height="75" rx="10" fill="#1a3a5c" stroke="#2a5a8c" stroke-width="2"/>
+      <text x="520" y="262" fill="#7eb8f0" font-size="12" font-weight="700" text-anchor="middle">TypedBaseAdapter</text>
+      <text x="520" y="280" fill="#58a6ff" font-size="9" text-anchor="middle" opacity="0.7">Type-safe Rust types</text>
+      <text x="520" y="294" fill="#58a6ff" font-size="9" text-anchor="middle" opacity="0.7">fn execute(conn, ctx, sql) → RecordBatch</text>
+      <text x="520" y="308" fill="#58a6ff" font-size="8" text-anchor="middle" opacity="0.5">match AdapterType { ... }</text>
+
+      <!-- Arrow to XDBC -->
+      <line x1="635" y1="278" x2="680" y2="278" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrB4)"/>
+
+      <!-- XDBC -->
+      <rect x="685" y="248" width="120" height="58" rx="8" fill="#1a3a5c" stroke="#3a5a8c"/>
+      <text x="745" y="270" fill="#90c0f0" font-size="11" font-weight="700" text-anchor="middle">dbt-xdbc</text>
+      <text x="745" y="286" fill="#58a6ff" font-size="8" text-anchor="middle" opacity="0.6">ADBC Drivers</text>
+      <text x="745" y="298" fill="#58a6ff" font-size="8" text-anchor="middle" opacity="0.6">Arrow RecordBatch</text>
+
+      <!-- AdapterTyping trait (top right) -->
+      <rect x="560" y="20" width="230" height="80" rx="10" fill="rgba(88,166,255,0.06)" stroke="#58a6ff" stroke-dasharray="4,2"/>
+      <text x="675" y="42" fill="#58a6ff" font-size="11" font-weight="600" text-anchor="middle">AdapterTyping (trait)</text>
+      <text x="675" y="58" fill="#8b949e" font-size="8" text-anchor="middle">adapter_type() → AdapterType</text>
+      <text x="675" y="70" fill="#8b949e" font-size="8" text-anchor="middle">engine() → AdapterEngine</text>
+      <text x="675" y="82" fill="#8b949e" font-size="8" text-anchor="middle">quoting() · metadata_adapter() · column_type()</text>
+
+      <!-- Connection Guard -->
+      <rect x="685" y="140" width="120" height="50" rx="8" fill="rgba(63,185,80,0.08)" stroke="#3fb950" stroke-dasharray="3,2"/>
+      <text x="745" y="160" fill="#3fb950" font-size="9" font-weight="600" text-anchor="middle">ConnectionGuard</text>
+      <text x="745" y="175" fill="#3fb950" font-size="7" text-anchor="middle" opacity="0.6">RAII · thread-local</text>
+      <line x1="745" y1="192" x2="745" y2="245" stroke="#3fb950" stroke-width="1" stroke-dasharray="3,3"/>
+    </svg>
+  </div>
+
+
+  <div class="card">
+    <h3>AdapterTyping (top-level trait)</h3>
+    <p>Every adapter must implement this. It provides basic type information and resource access.</p>
+    <table class="comparison">
+      <thead><tr><th>Method</th><th>Purpose</th></tr></thead>
+      <tbody>
+        <tr><td><code>adapter_type()</code></td><td>Returns the <code>AdapterType</code> enum (Snowflake, BigQuery, Databricks, etc.)</td></tr>
+        <tr><td><code>engine()</code></td><td>Returns the <code>AdapterEngine</code> — manages connections, query execution, and the relation cache</td></tr>
+        <tr><td><code>quoting()</code></td><td>Returns the <code>ResolvedQuoting</code> policy for identifier quoting</td></tr>
+        <tr><td><code>metadata_adapter()</code></td><td>Returns database-specific metadata adapter for introspection</td></tr>
+        <tr><td><code>column_type()</code></td><td>Returns the <code>ColumnStatic</code> object for use in Jinja templates</td></tr>
+      </tbody>
+    </table>
+    <p style="margin-top:8px;font-size:0.85em;color:var(--text-muted);">Source: <a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/base_adapter.rs#L45-L105" target="_blank">base_adapter.rs L45-105</a></p>
+  </div>
+
+  <div class="card">
+    <h3>BaseAdapter (40+ methods, exposed to Jinja)</h3>
+    <p>These methods are exposed to Jinja templates through the <code>adapter</code> object. They accept/return <code>minijinja::Value</code> (untyped).</p>
+    <table class="comparison">
+      <thead><tr><th>Category</th><th>Key Methods</th></tr></thead>
+      <tbody>
+        <tr><td>Query Execution</td><td><code>execute()</code>, <code>add_query()</code>, <code>submit_python_job()</code></td></tr>
+        <tr><td>Relation Operations</td><td><code>get_relation()</code>, <code>drop_relation()</code>, <code>rename_relation()</code>, <code>truncate_relation()</code></td></tr>
+        <tr><td>Schema Operations</td><td><code>create_schema()</code>, <code>drop_schema()</code>, <code>list_schemas()</code>, <code>check_schema_exists()</code></td></tr>
+        <tr><td>Column Operations</td><td><code>get_columns_in_relation()</code>, <code>get_missing_columns()</code>, <code>expand_target_column_types()</code></td></tr>
+        <tr><td>Caching</td><td><code>cache_added()</code>, <code>cache_dropped()</code>, <code>cache_renamed()</code></td></tr>
+        <tr><td>Introspection</td><td><code>list_relations_without_caching()</code>, <code>get_relations_by_pattern()</code></td></tr>
+      </tbody>
+    </table>
+    <p style="margin-top:8px;font-size:0.85em;color:var(--text-muted);">Source: <a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/base_adapter.rs#L108-L828" target="_blank">base_adapter.rs L108-828</a></p>
+  </div>
+
+  <div class="card">
+    <h3>TypedBaseAdapter (type-safe implementations)</h3>
+    <p>Unlike <code>BaseAdapter</code>, these methods accept and return <strong>concrete Rust types</strong> instead of <code>minijinja::Value</code>. They receive explicit database connections and query contexts.</p>
+    <div class="code"><span class="cmt">// BaseAdapter (untyped) — from Jinja world</span>
+<span class="kw">fn</span> <span class="fn">execute</span>(&<span class="kw">self</span>, state: &State, sql: &<span class="type">str</span>, ...) -> ...
+
+<span class="cmt">// TypedBaseAdapter (typed) — from Rust world</span>
+<span class="kw">fn</span> <span class="fn">execute</span>(&<span class="kw">self</span>, state: <span class="type">Option</span>&lt;&State&gt;, conn: &<span class="kw">mut</span> <span class="kw">dyn</span> <span class="type">Connection</span>,
+           ctx: &<span class="type">QueryCtx</span>, sql: &<span class="type">str</span>, ...) -> ...</div>
+    <p style="margin-top:8px;font-size:0.85em;color:var(--text-muted);">Source: <a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/typed_adapter.rs#L117-L226" target="_blank">typed_adapter.rs L117-226</a></p>
+  </div>
+
+  <div class="card">
+    <h3>BridgeAdapter — the central hub</h3>
+    <p>The <code>BridgeAdapter</code> is the glue that connects Jinja templates to typed implementations. It:</p>
+    <ul>
+      <li><strong>Converts between untyped and typed interfaces</strong> — accepts <code>minijinja::Value</code> and converts to concrete types</li>
+      <li><strong>Routes calls between parse and execute modes</strong> — uses the <code>InnerAdapter</code> enum</li>
+      <li><strong>Manages thread-local database connections</strong> — provides RAII-based connection borrowing via <code>ConnectionGuard</code></li>
+      <li><strong>Integrates with the relation cache</strong> — updates cache state during relation operations</li>
+    </ul>
+    <p style="margin-top:8px;font-size:0.85em;color:var(--text-muted);">Source: <a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/bridge_adapter.rs#L119-L193" target="_blank">bridge_adapter.rs L119-193</a></p>
+  </div>
+
+  <details>
+    <summary>Parse Mode vs Execute Mode</summary>
+    <div class="details-body">
+      <p><strong>Parse Mode</strong> (<code>dbt parse</code>): Uses <code>ParseAdapterState</code> to record calls without executing them. Returns stub/empty values. After parsing, exposes <code>relations_to_fetch()</code> for batch hydration.</p>
+      <p style="margin-top:8px;"><strong>Execute Mode</strong> (<code>dbt run</code>, <code>dbt compile</code>): Delegates to concrete database-specific <code>TypedBaseAdapter</code> implementations. Executes real SQL via <code>dbt-xdbc</code> drivers, performs actual metadata introspection, and returns real query results.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Thread-local connection management</summary>
+    <div class="details-body">
+      <p>Each thread gets its own database connection via a thread-local static (<code>CONNECTION: TlsConnectionContainer</code>). The <code>ConnectionGuard</code> uses RAII — when it goes out of scope, the connection is automatically returned to the pool. This allows multiple adapter calls within the same thread/DAG node to reuse the same connection efficiently.</p>
+      <p style="margin-top:8px;">An <code>ADAPTER_CALL_DEPTH</code> counter prevents infinite recursion when adapter methods call other adapter methods (e.g., <code>truncate_relation</code> calling <code>execute</code>).</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Method dispatch from Jinja templates</summary>
+    <div class="details-body">
+      <p>The function <code>dispatch_adapter_calls()</code> in <a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/funcs.rs#L34-L507" target="_blank">funcs.rs</a> serves as the method dispatcher for all adapter calls from Jinja. It parses arguments using <code>ArgsIter</code>, matches on method name strings, handles type conversions between <code>minijinja::Value</code> and Rust types, and applies default values matching dbt-core's Python behavior.</p>
+    </div>
+  </details>
+</section>
+
+<hr class="separator">
+
+<!-- ============================================================ -->
+<!-- 6C. XDBC & CONNECTIVITY -->
+<!-- ============================================================ -->
+<section class="section" id="xdbc">
+  <div class="section-header">
+    <div class="num" style="background:var(--accent4);">6c</div>
+    <h2>XDBC — The Connectivity Layer</h2>
+  </div>
+
+  <div class="card">
+    <h3>What is XDBC?</h3>
+    <p>The <code>dbt-xdbc</code> crate provides the <strong>eXtended Database Connectivity</strong> protocol — a unified abstraction over ADBC drivers. It handles driver installation, connection management, query execution, and result processing. This is the layer between the typed adapter and the actual database drivers.</p>
+  </div>
+
+  <div class="card">
+    <h3>Driver installation &amp; version management</h3>
+    <p>XDBC includes an automated driver installation system that downloads ADBC drivers from a CDN, decompresses them with streaming Zstandard, and verifies SHA-256 checksums.</p>
+    <table class="comparison">
+      <thead><tr><th>Backend</th><th>Version Constant</th><th>Current Version</th></tr></thead>
+      <tbody>
+        <tr><td>Snowflake</td><td><code>SNOWFLAKE_DRIVER_VERSION</code></td><td>0.18.0+dbt0.0.11</td></tr>
+        <tr><td>BigQuery</td><td><code>BIGQUERY_DRIVER_VERSION</code></td><td>0.18.0+dbt0.0.12</td></tr>
+        <tr><td>Postgres</td><td><code>POSTGRES_DRIVER_VERSION</code></td><td>0.18.0+dbt0.0.3</td></tr>
+        <tr><td>Databricks</td><td><code>DATABRICKS_DRIVER_VERSION</code></td><td>0.18.0+dbt0.0.6</td></tr>
+        <tr><td>Redshift</td><td><code>REDSHIFT_DRIVER_VERSION</code></td><td>0.18.0+dbt0.18.1</td></tr>
+        <tr><td>Salesforce</td><td><code>SALESFORCE_DRIVER_VERSION</code></td><td>0.18.0+dbt0.0.1</td></tr>
+      </tbody>
+    </table>
+    <p style="margin-top:8px;font-size:0.85em;color:var(--text-muted);">Source: <a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-xdbc/src/lib.rs#L85-L90" target="_blank">dbt-xdbc/src/lib.rs L85-90</a></p>
+  </div>
+
+  <div class="card">
+    <h3>MapReduce connection framework</h3>
+    <p>The XDBC layer uses a <strong>MapReduce framework</strong> for parallel query execution across multiple connections. This pattern is used for parallel schema introspection and batch metadata queries, with automatic connection management and result aggregation.</p>
+  </div>
+
+  <details>
+    <summary>Database-specific adapter implementations (source files)</summary>
+    <div class="details-body">
+      <table class="comparison">
+        <thead><tr><th>Adapter</th><th>File</th><th>Key Characteristics</th></tr></thead>
+        <tbody>
+          <tr><td>SnowflakeAdapter</td><td><a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/adapters/snowflake.rs" target="_blank">adapters/snowflake.rs</a></td><td>Dynamic tables, warehouse switching, Snowpark</td></tr>
+          <tr><td>BigQueryAdapter</td><td><a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/adapters/bigquery.rs" target="_blank">adapters/bigquery.rs</a></td><td>Partitioning, clustering, nested columns, Python DataFrames</td></tr>
+          <tr><td>DatabricksAdapter</td><td><a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/adapters/databricks.rs" target="_blank">adapters/databricks.rs</a></td><td>Unity Catalog, streaming tables, credential redaction</td></tr>
+          <tr><td>PostgresAdapter</td><td><a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/adapters/postgres.rs" target="_blank">adapters/postgres.rs</a></td><td>Standard SQL operations</td></tr>
+          <tr><td>RedshiftAdapter</td><td><a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/adapters/redshift.rs" target="_blank">adapters/redshift.rs</a></td><td>PostgreSQL-compatible with Redshift-specific features</td></tr>
+          <tr><td>MockAdapter</td><td><a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/mock/adapter.rs" target="_blank">mock/adapter.rs</a></td><td>Test adapter with configurable behavior</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </details>
+
+  <details>
+    <summary>Platform-specific methods exposed by adapters</summary>
+    <div class="details-body">
+      <p><strong>Snowflake:</strong> <code>use_warehouse()</code> (switch active warehouse), <code>restore_warehouse()</code>, <code>describe_dynamic_table()</code></p>
+      <p><strong>Databricks:</strong> <code>redact_credentials()</code> (remove creds from COPY INTO), <code>is_cluster()</code> (cluster vs SQL warehouse)</p>
+      <p><strong>BigQuery:</strong> <code>parse_partition_by()</code>, <code>add_time_ingestion_partition_column()</code>, multi-statement support</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Valid incremental strategies by adapter</summary>
+    <div class="details-body">
+      <table class="comparison">
+        <thead><tr><th>Adapter</th><th>Supported Strategies</th></tr></thead>
+        <tbody>
+          <tr><td>Postgres / Redshift</td><td><span class="tag tag-blue">append</span> <span class="tag tag-blue">delete+insert</span> <span class="tag tag-blue">merge</span> <span class="tag tag-blue">microbatch</span></td></tr>
+          <tr><td>Snowflake</td><td><span class="tag tag-blue">append</span> <span class="tag tag-blue">delete+insert</span> <span class="tag tag-blue">insert_overwrite</span> <span class="tag tag-blue">merge</span> <span class="tag tag-blue">microbatch</span></td></tr>
+          <tr><td>BigQuery</td><td><span class="tag tag-blue">append</span></td></tr>
+          <tr><td>Databricks</td><td><span class="tag tag-blue">append</span> <span class="tag tag-blue">merge</span> <span class="tag tag-blue">insert_overwrite</span> <span class="tag tag-blue">replace_where</span></td></tr>
+        </tbody>
+      </table>
+      <p style="margin-top:8px;font-size:0.85em;color:var(--text-muted);">Source: <a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/typed_adapter.rs#L206-L226" target="_blank">typed_adapter.rs L206-226</a></p>
+    </div>
+  </details>
+</section>
+
+<hr class="separator">
+
+<!-- ============================================================ -->
+<!-- 6D. ARROW TYPE MAPPINGS -->
+<!-- ============================================================ -->
+<section class="section" id="type-mappings">
+  <div class="section-header">
+    <div class="num" style="background:var(--accent5);">6d</div>
+    <h2>SQL → Arrow Type Mapping (from DeepWiki)</h2>
+  </div>
+
+  <div class="card">
+    <h3>Concrete type conversions</h3>
+    <p>The <code>SqlType</code> enum in <code>dbt-xdbc</code> provides a unified representation across all backends, with bidirectional Arrow <code>DataType</code> conversion.</p>
+    <table class="comparison">
+      <thead><tr><th>SQL Type</th><th>Arrow DataType</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td><code>BOOLEAN</code></td><td><code>DataType::Boolean</code></td><td>Universal mapping</td></tr>
+        <tr><td><code>BIGINT</code></td><td><code>DataType::Int64</code></td><td>Signed 64-bit</td></tr>
+        <tr><td><code>NUMERIC(p,s)</code></td><td><code>DataType::Decimal128(p,s)</code></td><td>Precision and scale preserved</td></tr>
+        <tr><td><code>VARCHAR</code></td><td><code>DataType::Utf8</code></td><td>Variable-length strings</td></tr>
+        <tr><td><code>TIMESTAMP(p)</code></td><td><code>DataType::Timestamp(TimeUnit, tz)</code></td><td>Precision mapped to TimeUnit</td></tr>
+        <tr><td><code>ARRAY&lt;T&gt;</code></td><td><code>DataType::List(Field)</code></td><td>Nested type recursion</td></tr>
+      </tbody>
+    </table>
+    <p style="margin-top:10px;color:var(--text-muted);">The method <code>SqlType::from_field()</code> reads original SQL type from Arrow field metadata, falling back to best-effort mapping from <code>DataType</code>. The reverse <code>SqlType::to_field()</code> converts back.</p>
+    <p style="margin-top:8px;font-size:0.85em;color:var(--text-muted);">Source: <a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-xdbc/src/sql/types/mod.rs#L356-L408" target="_blank">dbt-xdbc/src/sql/types/mod.rs L356-408</a></p>
+  </div>
+
+  <div class="card">
+    <h3>AgateTable — dual representation</h3>
+    <p>The <code>AgateTable</code> struct uses a <code>TableRepr</code> internally that maintains <strong>both</strong> an Arrow-based <code>FlatRecordBatch</code> and a <code>VecOfRows</code> representation. Column operations use Arrow directly (no conversion overhead). Row iteration is lazy-initialized only when Jinja templates actually iterate — maintaining Arrow performance until the very edge.</p>
+    <p style="margin-top:8px;font-size:0.85em;color:var(--text-muted);">Source: <a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-agate/src/table.rs#L48-L65" target="_blank">dbt-agate/src/table.rs L48-65</a></p>
+  </div>
+</section>
+
+<hr class="separator">
+
+<!-- ============================================================ -->
+<!-- 7. ADDING A NEW ADAPTER -->
+<!-- ============================================================ -->
+<section class="section" id="new-adapter">
+  <div class="section-header">
+    <div class="num">7</div>
+    <h2>Adding a New Adapter — The Recipe</h2>
+  </div>
+
+
+  <div class="diagram-container" style="margin-top:20px;">
+    <div style="text-align:center;margin-bottom:16px;color:var(--accent2);font-weight:600;font-size:1.05em;">Adding a New Adapter — Visual Workflow</div>
+    <svg viewBox="0 0 860 220" xmlns="http://www.w3.org/2000/svg" style="max-width:860px;margin:0 auto;display:block;" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+      <defs>
+        <marker id="arrG5" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#3fb950"/>
+        </marker>
+      </defs>
+
+      <!-- Phase 1 -->
+      <rect x="10" y="30" width="140" height="95" rx="10" fill="#4c3a1a" stroke="#f0883e" stroke-width="2"/>
+      <text x="80" y="22" fill="#f0883e" font-size="10" font-weight="700" text-anchor="middle">PHASE 1</text>
+      <text x="80" y="55" fill="#f0b87e" font-size="11" font-weight="700" text-anchor="middle">Create ADBC</text>
+      <text x="80" y="70" fill="#f0b87e" font-size="11" font-weight="700" text-anchor="middle">Driver</text>
+      <text x="80" y="90" fill="#f0883e" font-size="8" text-anchor="middle" opacity="0.7">Partner builds it</text>
+      <text x="80" y="103" fill="#f0883e" font-size="8" text-anchor="middle" opacity="0.7">Open source PRs</text>
+      <text x="80" y="116" fill="#f85149" font-size="7" text-anchor="middle" font-weight="600">⚠ Steepest ask</text>
+
+      <line x1="155" y1="78" x2="180" y2="78" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG5)"/>
+
+      <!-- Phase 2 -->
+      <rect x="185" y="30" width="140" height="95" rx="10" fill="#1a4c3a" stroke="#2a6c4a" stroke-width="2"/>
+      <text x="255" y="22" fill="#3fb950" font-size="10" font-weight="700" text-anchor="middle">PHASE 2</text>
+      <text x="255" y="55" fill="#7ee8b0" font-size="11" font-weight="700" text-anchor="middle">Add Enum</text>
+      <text x="255" y="70" fill="#7ee8b0" font-size="11" font-weight="700" text-anchor="middle">Variant</text>
+      <text x="255" y="90" fill="#3fb950" font-size="8" text-anchor="middle" opacity="0.7">AdapterType::</text>
+      <text x="255" y="103" fill="#3fb950" font-size="8" text-anchor="middle" opacity="0.7">  YourPlatform</text>
+
+      <line x1="330" y1="78" x2="355" y2="78" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG5)"/>
+
+      <!-- Phase 3 -->
+      <rect x="360" y="30" width="140" height="95" rx="10" fill="#1a3a5c" stroke="#2a4a6c" stroke-width="2"/>
+      <text x="430" y="22" fill="#58a6ff" font-size="10" font-weight="700" text-anchor="middle">PHASE 3</text>
+      <text x="430" y="55" fill="#7eb8f0" font-size="11" font-weight="700" text-anchor="middle">Compiler</text>
+      <text x="430" y="70" fill="#7eb8f0" font-size="11" font-weight="700" text-anchor="middle">Guides You</text>
+      <text x="430" y="90" fill="#58a6ff" font-size="8" text-anchor="middle" opacity="0.7">cargo build → errors</text>
+      <text x="430" y="103" fill="#58a6ff" font-size="8" text-anchor="middle" opacity="0.7">for every missing</text>
+      <text x="430" y="116" fill="#58a6ff" font-size="8" text-anchor="middle" opacity="0.7">match arm</text>
+
+      <line x1="505" y1="78" x2="530" y2="78" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG5)"/>
+
+      <!-- Phase 4 -->
+      <rect x="535" y="30" width="140" height="95" rx="10" fill="#2d1a4c" stroke="#5a2a7c" stroke-width="2"/>
+      <text x="605" y="22" fill="#d2a8ff" font-size="10" font-weight="700" text-anchor="middle">PHASE 4</text>
+      <text x="605" y="55" fill="#c4a0e8" font-size="11" font-weight="700" text-anchor="middle">Scaffold</text>
+      <text x="605" y="70" fill="#c4a0e8" font-size="11" font-weight="700" text-anchor="middle">Modules</text>
+      <text x="605" y="90" fill="#d2a8ff" font-size="8" text-anchor="middle" opacity="0.7">Relations, configs</text>
+      <text x="605" y="103" fill="#d2a8ff" font-size="8" text-anchor="middle" opacity="0.7">DDL macros</text>
+      <text x="605" y="116" fill="#d2a8ff" font-size="8" text-anchor="middle" opacity="0.7">Reuse PG if clone</text>
+
+      <line x1="680" y1="78" x2="705" y2="78" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG5)"/>
+
+      <!-- Phase 5 -->
+      <rect x="710" y="30" width="140" height="95" rx="10" fill="#4c1a3a" stroke="#7c2a4a" stroke-width="2"/>
+      <text x="780" y="22" fill="#f778ba" font-size="10" font-weight="700" text-anchor="middle">PHASE 5</text>
+      <text x="780" y="55" fill="#f07eb8" font-size="11" font-weight="700" text-anchor="middle">Dialect File</text>
+      <text x="780" y="75" fill="#f778ba" font-size="8" text-anchor="middle" opacity="0.7">Quoting rules</text>
+      <text x="780" y="88" fill="#f778ba" font-size="8" text-anchor="middle" opacity="0.7">Escape chars</text>
+      <text x="780" y="101" fill="#f778ba" font-size="8" text-anchor="middle" opacity="0.7">Type mappings</text>
+      <text x="780" y="116" fill="#3fb950" font-size="8" text-anchor="middle" font-weight="600">PG clone? Inherit!</text>
+
+      <!-- Bottom: Postgres clone shortcut -->
+      <rect x="185" y="155" width="665" height="50" rx="8" fill="rgba(63,185,80,0.06)" stroke="#3fb950" stroke-opacity="0.3"/>
+      <text x="517" y="175" fill="#3fb950" font-size="11" font-weight="600" text-anchor="middle">🔑 Postgres Clone Shortcut (CockroachDB, AlloyDB, Aurora PG, etc.)</text>
+      <text x="517" y="193" fill="#8b949e" font-size="9" text-anchor="middle">Reuse Postgres match arms + set dialect: Postgres → only override where your platform diverges</text>
+    </svg>
+  </div>
+
+  <div class="card" style="border-color: var(--accent2);">
+    <h3 style="color: var(--accent2);">Step-by-step process</h3>
+
+    <p><strong>Phase 1: Create the Driver</strong> <span class="tag tag-orange">steep ask</span></p>
+    <p style="margin-left:20px;color:var(--text-muted);margin-bottom:16px;">The partner (or dbt) must create an Arrow ADBC driver for their platform. This is the hardest part. It goes into the open-source <code>arrow-adbc</code> repo and can accept PRs directly.</p>
+
+    <p><strong>Phase 2: Add to AdapterType enum</strong></p>
+    <div class="code"><span class="kw">enum</span> <span class="type">AdapterType</span> {
+    Snowflake,
+    BigQuery,
+    Databricks,
+    Spark,
+    Postgres,
+    Redshift,
+    Salesforce,
+    <span class="val">CockroachDB</span>,  <span class="cmt">// ← add your new adapter here</span>
+}</div>
+
+    <p><strong>Phase 3: Let the compiler guide you</strong></p>
+    <p style="margin-left:20px;color:var(--text-muted);margin-bottom:16px;">Try to build. Rust will emit errors for every <code>match</code> expression that doesn't handle your new variant. Go function by function and add your match arms.</p>
+
+    <p><strong>Phase 4: Scaffold adapter-specific modules</strong></p>
+    <p style="margin-left:20px;color:var(--text-muted);margin-bottom:16px;">Create relation types, configs, and any platform-specific DDL macros. For something like CockroachDB (a Postgres clone), you'd probably reuse most of the Postgres match arms and just override where behavior differs.</p>
+
+    <p><strong>Phase 5: Dialect file</strong></p>
+    <p style="margin-left:20px;color:var(--text-muted);margin-bottom:16px;">Add or reuse a dialect in the SDF dialect crate — quoting rules, escape chars, type mappings. If your platform is a Postgres clone, you can literally write <code>dialect: Postgres</code> and inherit everything.</p>
+  </div>
+
+  <div class="warn">
+    <div class="warn-label">Source-available friction (current state)</div>
+    <p>dbt Fusion is <strong>source-available, not fully open source</strong>. The public repo is a copy from the internal repo. PRs against the public repo can't be directly merged. For adapter partnerships, the working model is: the partner builds the driver (open source, PRs welcome), then dbt engineers wire it into Fusion internally, with ongoing touchpoints.</p>
+    <p style="margin-top:8px;">The partnership model has a <strong>longitudinal relationship structure</strong>: each adapter gets an <strong>engineering owner</strong> at dbt Labs who maintains a long-term relationship with the partner's engineering team. For example, Salesforce was shipped with Harry as the internal owner — he coordinated with Salesforce's team on driver development, regular feedback cycles, and integration testing. This isn't a one-shot handoff; it's an ongoing collaboration through releases, bug fixes, and feature additions.</p>
+  </div>
+
+  <div class="card" style="border-color: var(--accent2); margin-top: 16px;">
+    <h3 style="color: var(--accent2);">The Future Vision — No Fusion Code Required</h3>
+    <p>The 5-phase recipe above describes the <strong>current</strong> way of doing things. The long-term goal is that adding a new adapter will <strong>not involve any Fusion (Rust) code at all</strong>.</p>
+    <p style="margin-top:10px;">Instead, it will be as simple as:</p>
+    <ul>
+      <li><strong>Adding a new macro package</strong> — like the ones in <code>dbt_internal_packages</code> — containing the adapter-specific Jinja macros</li>
+      <li><strong>Pointing Fusion to an ADBC library</strong> — a compiled shared library (<code>.dll</code>, <code>.dylib</code>, or <code>.so</code>) that handles the high-performance database connectivity</li>
+    </ul>
+    <p style="margin-top:10px;">This aligns with the broader unification vision: Jinja becomes the glue layer, ADBC handles the heavy lifting, and Fusion stays platform-agnostic. Community and partner teams would be able to create fully custom adapters without touching Fusion internals.</p>
+  </div>
+</section>
+
+<hr class="separator">
+
+<!-- ============================================================ -->
+<!-- 8. CATALOGS & ICEBERG -->
+<!-- ============================================================ -->
+<section class="section" id="catalogs">
+  <div class="section-header">
+    <div class="num">8</div>
+    <h2>Catalogs & Iceberg — Cross-Platform Table Materialization</h2>
+  </div>
+
+  <div class="card">
+    <h3>How catalog relations work today (V1)</h3>
+    <p>You define a YAML file with catalog metadata. At the top of your model file, you set <code>catalog_name</code> to link to a specific catalog config. This pipes metadata through a <strong>catalog relation</strong> object that the table materialization macros use to generate the right DDL.</p>
+
+    <div class="flow">
+      <div class="flow-item">YAML catalog config</div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-item"><code>catalog_name = X</code></div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-item">build_catalog_relation()</div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-item">DDL dispatch</div>
+    </div>
+  </div>
+
+  <details>
+    <summary>Snowflake example — Iceberg DDL dispatch</summary>
+    <div class="details-body">
+      <p>In the Snowflake table materialization, <code>adapter.build_catalog_relation</code> assembles all the catalog metadata. Then the DDL gets dispatched based on the catalog type:</p>
+      <div class="code"><span class="cmt">-- If regular table:</span>
+<span class="kw">CREATE OR REPLACE</span> <span class="type">TABLE</span> ...
+
+<span class="cmt">-- If transient table:</span>
+<span class="kw">CREATE OR REPLACE</span> <span class="type">TRANSIENT TABLE</span> ...
+
+<span class="cmt">-- If Iceberg relation (based on catalog type):</span>
+<span class="kw">CREATE OR REPLACE</span> <span class="type">ICEBERG TABLE</span> ...
+  <span class="val">CATALOG</span> = '...'
+  <span class="val">EXTERNAL_VOLUME</span> = '...'
+  <span class="val">BASE_LOCATION</span> = '...'</div>
+      <p>It's just if/else logic dispatching to the right DDL. Simple concept, complex wiring.</p>
+    </div>
+  </details>
+
+  <div class="card" style="border-color: var(--accent2);">
+    <h3 style="color: var(--accent2);">The V2 future (coming soon)</h3>
+    <p>The vision: <strong>seamless target switching</strong>. Configure Glue catalog for both Databricks and Redshift. Change your target from Databricks to Redshift, and without touching any model files, the DDL magically adjusts. The model just lands in the right database as the right table type.</p>
+    <p style="margin-top:10px;">To add a new catalog combination (e.g., Glue + BigQuery), you'd create a new <code>bigquery__create_table_glue_sql</code> macro with the specific DDL. The dispatch machinery handles the rest.</p>
+    <p style="margin-top:10px;"><span class="tag tag-green">ETA: end of month (per the call)</span></p>
+  </div>
+</section>
+
+<hr class="separator">
+
+<!-- ============================================================ -->
+<!-- 9. CORE VS FUSION -->
+<!-- ============================================================ -->
+<section class="section" id="core-vs-fusion">
+  <div class="section-header">
+    <div class="num">9</div>
+    <h2>dbt Core vs dbt Fusion — Deep Architectural Comparison</h2>
+  </div>
+
+  <p style="color:var(--text-muted); margin-bottom:20px;">Based on a deep dive into the <a href="https://github.com/dbt-labs/dbt-core" target="_blank">dbt-core</a> repo (7,322 commits, 337 contributors, 12.2k stars), the <a href="https://github.com/dbt-labs/dbt-adapters" target="_blank">dbt-adapters</a> monorepo (4,676 commits), and the AI-generated architecture wikis on <a href="https://deepwiki.com/dbt-labs/dbt-core" target="_blank">DeepWiki: dbt-core</a> and <a href="https://deepwiki.com/dbt-labs/dbt-fusion" target="_blank">DeepWiki: dbt-fusion</a>. The comparison below is grounded in actual code structure and architecture analysis.</p>
+
+
+  <div class="diagram-container" style="margin-top:24px;margin-bottom:24px;">
+    <div style="text-align:center;margin-bottom:16px;color:var(--accent);font-weight:600;font-size:1.05em;">Architectural DNA — dbt Core vs dbt Fusion</div>
+    <svg viewBox="0 0 880 420" xmlns="http://www.w3.org/2000/svg" style="max-width:880px;margin:0 auto;display:block;" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+      <defs>
+        <marker id="arrR6" markerWidth="7" markerHeight="5" refX="7" refY="2.5" orient="auto">
+          <polygon points="0 0, 7 2.5, 0 5" fill="#f85149"/>
+        </marker>
+        <marker id="arrG6" markerWidth="7" markerHeight="5" refX="7" refY="2.5" orient="auto">
+          <polygon points="0 0, 7 2.5, 0 5" fill="#3fb950"/>
+        </marker>
+      </defs>
+
+      <!-- LEFT: Core -->
+      <text x="210" y="22" fill="#f85149" font-size="14" font-weight="700" text-anchor="middle">dbt Core</text>
+
+      <!-- Python Runtime -->
+      <rect x="30" y="35" width="360" height="30" rx="6" fill="rgba(248,81,73,0.08)" stroke="#f85149" stroke-opacity="0.3"/>
+      <text x="210" y="55" fill="#f85149" font-size="9" text-anchor="middle">Python Runtime · Dynamic typing · Interpreter startup</text>
+
+      <!-- Core pipeline boxes -->
+      <rect x="60" y="78" width="300" height="36" rx="6" fill="#3c1515" stroke="#6c2a2a"/>
+      <text x="210" y="100" fill="#f0887e" font-size="10" font-weight="600" text-anchor="middle">CLI (click) + Config (profiles.yml → RuntimeConfig)</text>
+
+      <line x1="210" y1="114" x2="210" y2="124" stroke="#f85149" stroke-width="1.5" marker-end="url(#arrR6)"/>
+
+      <rect x="60" y="130" width="300" height="36" rx="6" fill="#3c1515" stroke="#6c2a2a"/>
+      <text x="210" y="152" fill="#f0887e" font-size="10" font-weight="600" text-anchor="middle">ManifestLoader + Parsers → DAG</text>
+
+      <line x1="210" y1="166" x2="210" y2="176" stroke="#f85149" stroke-width="1.5" marker-end="url(#arrR6)"/>
+
+      <rect x="60" y="182" width="300" height="36" rx="6" fill="#3c1515" stroke="#6c2a2a"/>
+      <text x="210" y="198" fill="#f0887e" font-size="10" font-weight="600" text-anchor="middle">Jinja2 Rendering (Python)</text>
+      <text x="210" y="210" fill="#f85149" font-size="7" text-anchor="middle" opacity="0.6">Full Python runtime in macros</text>
+
+      <line x1="210" y1="218" x2="210" y2="228" stroke="#f85149" stroke-width="1.5" marker-end="url(#arrR6)"/>
+
+      <rect x="60" y="234" width="300" height="50" rx="6" fill="#4c1a1a" stroke="#7c3a3a"/>
+      <text x="210" y="254" fill="#f0887e" font-size="10" font-weight="600" text-anchor="middle">Adapter: BaseAdapter → SQLAdapter → Platform</text>
+      <text x="210" y="272" fill="#f85149" font-size="8" text-anchor="middle" opacity="0.7">Separate pip packages · Inheritance chains</text>
+
+      <line x1="210" y1="284" x2="210" y2="294" stroke="#f85149" stroke-width="1.5" marker-end="url(#arrR6)"/>
+
+      <rect x="60" y="300" width="300" height="36" rx="6" fill="#3c1515" stroke="#6c2a2a"/>
+      <text x="210" y="316" fill="#f0887e" font-size="10" font-weight="600" text-anchor="middle">Python SDK → Row-based result → agate.Table</text>
+      <text x="210" y="328" fill="#f85149" font-size="7" text-anchor="middle" opacity="0.6">snowflake-connector-python, etc.</text>
+
+      <!-- Data format indicators -->
+      <rect x="80" y="350" width="80" height="22" rx="4" fill="rgba(248,81,73,0.12)" stroke="#f85149" stroke-opacity="0.3"/>
+      <text x="120" y="365" fill="#f85149" font-size="8" text-anchor="middle" font-weight="600">ROW-BASED</text>
+      <text x="120" y="380" fill="#f85149" font-size="7" text-anchor="middle" opacity="0.6">throughout</text>
+
+      <rect x="180" y="350" width="100" height="22" rx="4" fill="rgba(248,81,73,0.12)" stroke="#f85149" stroke-opacity="0.3"/>
+      <text x="230" y="365" fill="#f85149" font-size="8" text-anchor="middle" font-weight="600">DYNAMIC TYPES</text>
+
+      <rect x="300" y="350" width="60" height="22" rx="4" fill="rgba(248,81,73,0.12)" stroke="#f85149" stroke-opacity="0.3"/>
+      <text x="330" y="365" fill="#f85149" font-size="8" text-anchor="middle" font-weight="600">GIL</text>
+
+      <!-- Divider -->
+      <line x1="435" y1="15" x2="435" y2="405" stroke="#30363d" stroke-width="1" stroke-dasharray="4,4"/>
+
+      <!-- RIGHT: Fusion -->
+      <text x="660" y="22" fill="#3fb950" font-size="14" font-weight="700" text-anchor="middle">dbt Fusion</text>
+
+      <!-- Rust Runtime -->
+      <rect x="480" y="35" width="360" height="30" rx="6" fill="rgba(63,185,80,0.08)" stroke="#3fb950" stroke-opacity="0.3"/>
+      <text x="660" y="55" fill="#3fb950" font-size="9" text-anchor="middle">Rust Binary · Static typing · Zero-cost abstractions · Instant startup</text>
+
+      <!-- Fusion pipeline boxes -->
+      <rect x="510" y="78" width="300" height="36" rx="6" fill="#162b22" stroke="#2a6c4a"/>
+      <text x="660" y="100" fill="#7ee8b0" font-size="10" font-weight="600" text-anchor="middle">CLI (compiled) + Config → AdapterType enum</text>
+
+      <line x1="660" y1="114" x2="660" y2="124" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arrG6)"/>
+
+      <rect x="510" y="130" width="300" height="36" rx="6" fill="#162b22" stroke="#2a6c4a"/>
+      <text x="660" y="147" fill="#7ee8b0" font-size="10" font-weight="600" text-anchor="middle">SDF Frontend: SQL parse + dialect validation</text>
+      <text x="660" y="160" fill="#3fb950" font-size="7" text-anchor="middle" opacity="0.6">Type-check at parse time · Cross-dialect migration</text>
+
+      <line x1="660" y1="166" x2="660" y2="176" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arrG6)"/>
+
+      <rect x="510" y="182" width="300" height="36" rx="6" fill="#162b22" stroke="#2a6c4a"/>
+      <text x="660" y="198" fill="#7ee8b0" font-size="10" font-weight="600" text-anchor="middle">minijinja Rendering (Rust)</text>
+      <text x="660" y="210" fill="#3fb950" font-size="7" text-anchor="middle" opacity="0.6">Compatible API · faster execution</text>
+
+      <line x1="660" y1="218" x2="660" y2="228" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arrG6)"/>
+
+      <rect x="510" y="234" width="300" height="50" rx="6" fill="#1a4c3a" stroke="#2a6c4a"/>
+      <text x="660" y="254" fill="#7ee8b0" font-size="10" font-weight="600" text-anchor="middle">TypedAdapter: match AdapterType { arms... }</text>
+      <text x="660" y="272" fill="#3fb950" font-size="8" text-anchor="middle" opacity="0.7">Single binary · Flat dispatch · Compiler-enforced</text>
+
+      <line x1="660" y1="284" x2="660" y2="294" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arrG6)"/>
+
+      <rect x="510" y="300" width="300" height="36" rx="6" fill="#162b22" stroke="#2a6c4a"/>
+      <text x="660" y="316" fill="#7ee8b0" font-size="10" font-weight="600" text-anchor="middle">XDBC + ADBC → Arrow RecordBatch (columnar)</text>
+      <text x="660" y="328" fill="#3fb950" font-size="7" text-anchor="middle" opacity="0.6">Zero-copy · Lazy AgateTable at edge only</text>
+
+      <!-- Data format indicators -->
+      <rect x="530" y="350" width="80" height="22" rx="4" fill="rgba(63,185,80,0.12)" stroke="#3fb950" stroke-opacity="0.3"/>
+      <text x="570" y="365" fill="#3fb950" font-size="8" text-anchor="middle" font-weight="600">COLUMNAR</text>
+      <text x="570" y="380" fill="#3fb950" font-size="7" text-anchor="middle" opacity="0.6">end-to-end</text>
+
+      <rect x="630" y="350" width="80" height="22" rx="4" fill="rgba(63,185,80,0.12)" stroke="#3fb950" stroke-opacity="0.3"/>
+      <text x="670" y="365" fill="#3fb950" font-size="8" text-anchor="middle" font-weight="600">STATIC TYPES</text>
+
+      <rect x="730" y="350" width="70" height="22" rx="4" fill="rgba(63,185,80,0.12)" stroke="#3fb950" stroke-opacity="0.3"/>
+      <text x="765" y="365" fill="#3fb950" font-size="8" text-anchor="middle" font-weight="600">NO GIL</text>
+
+      <!-- Bottom performance bar -->
+      <rect x="30" y="395" width="820" height="20" rx="6" fill="rgba(88,166,255,0.04)" stroke="var(--border)"/>
+      <text x="210" y="409" fill="#f85149" font-size="9" text-anchor="middle">Python startup + GIL + row ser/deser overhead</text>
+      <text x="435" y="409" fill="#8b949e" font-size="9" text-anchor="middle">vs</text>
+      <text x="660" y="409" fill="#3fb950" font-size="9" text-anchor="middle">Instant start + true parallelism + zero-copy Arrow</text>
+    </svg>
+  </div>
+
+  <!-- Main comparison table -->
+  <table class="comparison">
+    <thead>
+      <tr>
+        <th>Dimension</th>
+        <th>dbt Core</th>
+        <th>dbt Fusion</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Language</strong></td>
+        <td>Python (dynamic typing)</td>
+        <td>Rust (static typing, zero-cost abstractions)</td>
+      </tr>
+      <tr>
+        <td><strong>Architecture</strong></td>
+        <td>Deep inheritance chains (OOP)</td>
+        <td>Verticalized pattern matching (Rust enums)</td>
+      </tr>
+      <tr>
+        <td><strong>Adapter class hierarchy</strong></td>
+        <td><code>BaseAdapter</code> → <code>SQLAdapter</code> → <code>SnowflakeAdapter</code><br><span style="font-size:0.8em;color:var(--text-muted)">3+ layers of class inheritance</span></td>
+        <td><code>AdapterType</code> enum + <code>TypedBaseAdapter</code> trait<br><span style="font-size:0.8em;color:var(--text-muted)">Flat dispatch via match arms</span></td>
+      </tr>
+      <tr>
+        <td><strong>Base adapter size</strong></td>
+        <td><span class="highlight-orange">114 methods</span>, 2,049 lines (78 KB)<br><span style="font-size:0.8em;color:var(--text-muted)"><code>base/impl.py</code> — single monolithic class</span></td>
+        <td>Split across <code>typed_adapter.rs</code> (1,400+ lines) + per-platform files<br><span style="font-size:0.8em;color:var(--text-muted)">Functions organized by behavior, not by class</span></td>
+      </tr>
+      <tr>
+        <td><strong>Middle layer</strong></td>
+        <td><code>SQLAdapter</code> — 23 methods, 286 lines<br><span style="font-size:0.8em;color:var(--text-muted)">Delegates to macros via <code>execute_macro()</code></span></td>
+        <td><code>BridgeAdapter</code> — transitional glue<br><span style="font-size:0.8em;color:var(--text-muted)">Converts Jinja ↔ typed Rust (being phased out)</span></td>
+      </tr>
+      <tr>
+        <td><strong>Concrete adapter (Snowflake)</strong></td>
+        <td>31 methods, 573 lines (22 KB) + 689-line ConnectionManager<br><span style="font-size:0.8em;color:var(--text-muted)">Separate package: <code>dbt-snowflake/</code></span></td>
+        <td>Match arms in shared functions + <code>adapters/snowflake.rs</code><br><span style="font-size:0.8em;color:var(--text-muted)">Part of the monolithic binary — no separate package</span></td>
+      </tr>
+      <tr>
+        <td><strong>Outlier adapters</strong></td>
+        <td>BigQuery: 1,900+ lines, 50+ methods, inherits <code>BaseAdapter</code> directly<br><span style="font-size:0.8em;color:var(--text-muted)">Skips SQLAdapter entirely — too different</span></td>
+        <td>BigQuery: separate match arms where needed<br><span style="font-size:0.8em;color:var(--text-muted)">Same pattern as all adapters — no special inheritance</span></td>
+      </tr>
+      <tr>
+        <td><strong>Connection management</strong></td>
+        <td>Thread-local dict keyed by <code>(pid, thread_id)</code>, <code>RLock</code> protection<br><span style="font-size:0.8em;color:var(--text-muted)"><code>BaseConnectionManager</code> — 429 lines</span></td>
+        <td>Thread-local <code>TlsConnectionContainer</code>, RAII <code>ConnectionGuard</code><br><span style="font-size:0.8em;color:var(--text-muted)">Automatic cleanup, <code>ADAPTER_CALL_DEPTH</code> counter</span></td>
+      </tr>
+      <tr>
+        <td><strong>Data transfer protocol</strong></td>
+        <td>Vendor Python SDKs (<code>snowflake-connector-python</code>, etc.)<br><span style="font-size:0.8em;color:var(--text-muted)">Row-based: each row is a Python tuple</span></td>
+        <td>Arrow ADBC drivers (<code>dbt-xdbc</code> crate)<br><span style="font-size:0.8em;color:var(--text-muted)">Columnar: RecordBatch streams, zero-copy</span></td>
+      </tr>
+      <tr>
+        <td><strong>Internal data format</strong></td>
+        <td><code>agate.Table</code> everywhere — rows from DB to Jinja<br><span style="font-size:0.8em;color:var(--text-muted)">execute() returns <code>Tuple[AdapterResponse, agate.Table]</code></span></td>
+        <td>Arrow <code>RecordBatch</code> internally, lazy <code>AgateTable</code> at the edge<br><span style="font-size:0.8em;color:var(--text-muted)">Dual repr: <code>FlatRecordBatch</code> + <code>VecOfRows</code> (on demand)</span></td>
+      </tr>
+      <tr>
+        <td><strong>Relation model</strong></td>
+        <td><code>BaseRelation</code> — frozen dataclass (648 lines, 22 KB)<br><span style="font-size:0.8em;color:var(--text-muted)">path(db/schema/id) + quote_policy + include_policy</span></td>
+        <td>Verticalized relation — moving toward one type with enum dispatch<br><span style="font-size:0.8em;color:var(--text-muted)">Currently transitional: <code>BaseRelation</code> being replaced</span></td>
+      </tr>
+      <tr>
+        <td><strong>Code reuse across adapters</strong></td>
+        <td>Inheritance-based — override what differs, inherit the rest<br><span style="font-size:0.8em;color:var(--text-muted)">Hard to trace: "which layer does this come from?"</span></td>
+        <td>Explicit match arms: <code>Spark => databricks_strategies()</code><br><span style="font-size:0.8em;color:var(--text-muted)">Reuse is visible in code, not hidden in class hierarchy</span></td>
+      </tr>
+      <tr>
+        <td><strong>Adding a new adapter</strong></td>
+        <td>Create entire new package, subclass 3+ classes, implement abstract methods<br><span style="font-size:0.8em;color:var(--text-muted)">Boilerplate-heavy, error-prone</span></td>
+        <td>Add enum variant → compiler lists every function to update<br><span style="font-size:0.8em;color:var(--text-muted)">Exhaustive match guarantees completeness</span></td>
+      </tr>
+      <tr>
+        <td><strong>State management</strong></td>
+        <td>Reruns everything each invocation</td>
+        <td>Clever state retention between runs — skip unchanged models</td>
+      </tr>
+      <tr>
+        <td><strong>SQL validation</strong></td>
+        <td>Runtime only — errors surface during execution</td>
+        <td>SDF frontend validates at parse time across dialects</td>
+      </tr>
+      <tr>
+        <td><strong>Repo structure</strong></td>
+        <td>Separate repos: <code>dbt-core</code> + <code>dbt-adapters</code> monorepo<br><span style="font-size:0.8em;color:var(--text-muted)">Each adapter is its own pip package</span></td>
+        <td>Single <code>dbt-fusion</code> repo with crates<br><span style="font-size:0.8em;color:var(--text-muted)">All adapters ship as one binary</span></td>
+      </tr>
+      <tr>
+        <td><strong>Extensibility model</strong></td>
+        <td>Fully open source (Apache 2.0), community adapters welcome<br><span style="font-size:0.8em;color:var(--text-muted)">337 contributors, 2.3k forks</span></td>
+        <td>Source-available, partnership model for new adapters<br><span style="font-size:0.8em;color:var(--text-muted)">Driver PRs are open source; Fusion wiring is internal</span></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- Inheritance comparison with code -->
+  <div class="grid-2" style="margin-top: 24px;">
+    <div class="card">
+      <h3 style="color: var(--red);">dbt Core — Inheritance Chain</h3>
+      <div class="code"><span class="cmt"># dbt-adapters/base/impl.py (2,049 lines)</span>
+<span class="kw">class</span> <span class="type">BaseAdapter</span>(metaclass=<span class="type">AdapterMeta</span>):
+    <span class="cmt"># 114 methods — connection mgmt, schema ops,</span>
+    <span class="cmt"># relation cache, column ops, catalog...</span>
+
+<span class="cmt"># dbt-adapters/sql/impl.py (286 lines)</span>
+<span class="kw">class</span> <span class="type">SQLAdapter</span>(<span class="type">BaseAdapter</span>):
+    <span class="cmt"># 23 methods — type conversions, macro wrappers</span>
+    <span class="cmt"># Delegates to macros via execute_macro()</span>
+
+<span class="cmt"># dbt-snowflake/impl.py (573 lines)</span>
+<span class="kw">class</span> <span class="type">SnowflakeAdapter</span>(<span class="type">SQLAdapter</span>):
+    <span class="cmt"># 31 methods — warehouse switching,</span>
+    <span class="cmt"># dynamic tables, catalog integration</span>
+
+<span class="cmt"># ⚠️ BigQuery skips SQLAdapter entirely:</span>
+<span class="kw">class</span> <span class="type">BigQueryAdapter</span>(<span class="type">BaseAdapter</span>):
+    <span class="cmt"># 50+ methods, 1,900+ lines — too different</span></div>
+      <p style="margin-top:10px;color:var(--text-muted);font-size:0.9em;">Each adapter is a <strong>separate pip package</strong> with its own repo directory, <code>setup.py</code>, and release cycle. The inheritance chain means behavior can come from any layer — you have to trace up the chain to understand what runs.</p>
+    </div>
+    <div class="card">
+      <h3 style="color: var(--accent2);">dbt Fusion — Flat Dispatch</h3>
+      <div class="code"><span class="cmt">// All adapters in one binary, one enum</span>
+<span class="kw">enum</span> <span class="type">AdapterType</span> {
+    Snowflake, BigQuery, Databricks,
+    Spark, Postgres, Redshift, Salesforce,
+}
+
+<span class="cmt">// Each function dispatches per platform</span>
+<span class="kw">fn</span> <span class="fn">list_schemas</span>(adapter: &<span class="type">AdapterType</span>, ...) {
+    <span class="kw">match</span> adapter {
+        Snowflake  => <span class="fn">snowflake_list_schemas</span>(...),
+        BigQuery   => <span class="fn">bigquery_list_schemas</span>(...),
+        Databricks | Spark => <span class="fn">databricks_list</span>(...),
+        Postgres | Redshift => <span class="fn">pg_list_schemas</span>(...),
+        Salesforce => <span class="fn">sf_list_schemas</span>(...),
+    }
+}
+
+<span class="cmt">// Add new adapter → compiler tells you</span>
+<span class="cmt">// EVERY function missing a match arm</span></div>
+      <p style="margin-top:10px;color:var(--text-muted);font-size:0.9em;">All adapters ship in <strong>one binary</strong>. No separate packages, no pip install, no version mismatches. Reuse is explicit (Spark → Databricks), and BigQuery gets the same flat pattern as everyone else — no special inheritance gymnastics.</p>
+    </div>
+  </div>
+
+  <!-- Connection management comparison -->
+  <div class="grid-2" style="margin-top: 16px;">
+    <div class="card">
+      <h3 style="color: var(--red);">Core — Connection Management</h3>
+      <div class="code"><span class="cmt"># BaseConnectionManager (429 lines)</span>
+<span class="cmt"># Thread-local dict + RLock</span>
+<span class="kw">self</span>.thread_connections: Dict[Hashable, Connection]
+<span class="cmt"># Key = (os.getpid(), threading.get_ident())</span>
+
+<span class="cmt"># SnowflakeConnectionManager (689 lines)</span>
+<span class="kw">class</span> <span class="type">SnowflakeConnectionManager</span>(<span class="type">SQLConnectionManager</span>):
+    <span class="kw">def</span> <span class="fn">open</span>(<span class="kw">cls</span>):
+        handle = snowflake.connector.connect(
+            account=creds.account, ...
+        )  <span class="cmt"># snowflake-connector-python</span></div>
+      <p style="margin-top:8px;color:var(--text-muted);font-size:0.9em;">Uses vendor Python SDKs directly. Row-based protocol. Manual connection lifecycle with retry logic.</p>
+    </div>
+    <div class="card">
+      <h3 style="color: var(--accent2);">Fusion — Connection Management</h3>
+      <div class="code"><span class="cmt">// dbt-xdbc crate — RAII pattern</span>
+<span class="kw">static</span> CONNECTION: <span class="type">TlsConnectionContainer</span>;
+
+<span class="cmt">// Borrow → use → auto-return</span>
+<span class="kw">let</span> guard = <span class="type">ConnectionGuard</span>::new(&conn);
+<span class="cmt">// guard drops → connection returned to pool</span>
+
+<span class="cmt">// ADBC driver (Arrow-native)</span>
+<span class="kw">let</span> results: <span class="type">RecordBatch</span> =
+    driver.execute(sql)?;
+<span class="cmt">// Columnar data, zero ser/deser overhead</span></div>
+      <p style="margin-top:8px;color:var(--text-muted);font-size:0.9em;">RAII-based connection guards. Arrow ADBC drivers. Columnar data from driver to adapter with zero conversion.</p>
+    </div>
+  </div>
+
+  <!-- Key insight -->
+  <div class="insight" style="margin-top: 20px;">
+    <div class="insight-label">Why the architecture shift matters</div>
+    <p>In dbt Core, adding BigQuery required <strong>skipping the SQLAdapter layer entirely</strong> (1,900+ lines, 50+ methods) because BigQuery's semantics are too different. In Fusion, BigQuery is just another set of match arms — same pattern as every other adapter. This is the fundamental win of verticalization: <strong>platform differences don't require architectural workarounds</strong>.</p>
+  </div>
+
+  <!-- Pipeline Architecture Comparison (from DeepWiki) -->
+  <div class="grid-2" style="margin-top: 24px;">
+    <div class="card">
+      <h3 style="color: var(--red);">dbt Core — Pipeline Architecture</h3>
+      <p style="font-size:0.85em;color:var(--text-muted);margin-bottom:12px;">From <a href="https://deepwiki.com/dbt-labs/dbt-core/1.1-architecture-overview" target="_blank">DeepWiki: Architecture Overview</a></p>
+      <div class="flow" style="flex-direction:column;align-items:stretch;">
+        <div class="flow-item" style="text-align:center;border-color:var(--accent3);">
+          <strong>CLI Layer</strong><br>
+          <span style="font-size:0.8em;color:var(--text-muted);">Python <code>click</code> library · <code>dbt run</code>, <code>dbt test</code>, <code>dbt build</code><br>
+          Decorators: <code>@requires.manifest</code>, <code>@requires.runtime_config</code><br>
+          Entry: <code>core/dbt/cli/main.py</code></span>
+        </div>
+        <div class="flow-arrow" style="text-align:center;">↓</div>
+        <div class="flow-item" style="text-align:center;">
+          <strong>Configuration</strong><br>
+          <span style="font-size:0.8em;color:var(--text-muted);">Load → Render → Merge into <code>RuntimeConfig</code><br>
+          <code>dbt_project.yml</code> + <code>profiles.yml</code> + env vars + CLI flags<br>
+          Source: <code>core/dbt/config/runtime.py</code></span>
+        </div>
+        <div class="flow-arrow" style="text-align:center;">↓</div>
+        <div class="flow-item" style="text-align:center;border-color:var(--accent2);">
+          <strong>Parsing & Manifest</strong><br>
+          <span style="font-size:0.8em;color:var(--text-muted);"><code>ManifestLoader</code> orchestrates file discovery → parsing → DAG<br>
+          Parsers: ModelParser, SchemaParser, SnapshotParser, etc.<br>
+          <code>PartialParser</code> for incremental re-parse (files changed only)<br>
+          Source: <code>core/dbt/parser/manifest.py</code></span>
+        </div>
+        <div class="flow-arrow" style="text-align:center;">↓</div>
+        <div class="flow-item" style="text-align:center;border-color:var(--accent4);">
+          <strong>Graph & Execution</strong><br>
+          <span style="font-size:0.8em;color:var(--text-muted);"><code>GraphQueue</code> (topological sort) → <code>ThreadPool</code> parallel execution<br>
+          Runners: <code>ModelRunner</code>, <code>TestRunner</code>, <code>SeedRunner</code><br>
+          Compile Jinja → Execute SQL via adapter<br>
+          Source: <code>core/dbt/task/runnable.py</code></span>
+        </div>
+        <div class="flow-arrow" style="text-align:center;">↓</div>
+        <div class="flow-item" style="text-align:center;border-color:var(--red);">
+          <strong>Adapter Layer</strong><br>
+          <span style="font-size:0.8em;color:var(--text-muted);"><code>BaseAdapter</code> → <code>SQLAdapter</code> → Platform adapter<br>
+          <code>ConnectionManager</code> per platform (Python SDK)<br>
+          Returns <code>agate.Table</code> (row-based)</span>
+        </div>
+        <div class="flow-arrow" style="text-align:center;">↓</div>
+        <div class="flow-item" style="text-align:center;">
+          <strong>Data Warehouse</strong><br>
+          <span style="font-size:0.8em;color:var(--text-muted);">Snowflake · BigQuery · Postgres · Redshift · Spark · etc.</span>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h3 style="color: var(--accent2);">dbt Fusion — Pipeline Architecture</h3>
+      <p style="font-size:0.85em;color:var(--text-muted);margin-bottom:12px;">From <a href="https://deepwiki.com/dbt-labs/dbt-fusion/3.2-execution-pipeline" target="_blank">DeepWiki: Execution Pipeline</a></p>
+      <div class="flow" style="flex-direction:column;align-items:stretch;">
+        <div class="flow-item" style="text-align:center;border-color:var(--accent3);">
+          <strong>CLI Layer</strong><br>
+          <span style="font-size:0.8em;color:var(--text-muted);">Rust binary · <code>dbt run</code>, <code>dbt build</code>, <code>dbt parse</code><br>
+          Single compiled binary — no Python runtime<br>
+          Instant startup (no interpreter boot)</span>
+        </div>
+        <div class="flow-arrow" style="text-align:center;">↓</div>
+        <div class="flow-item" style="text-align:center;">
+          <strong>Configuration</strong><br>
+          <span style="font-size:0.8em;color:var(--text-muted);">Same YAML files, Rust parser<br>
+          Target → <code>AdapterType</code> enum resolution<br>
+          State retention between runs (skip unchanged)</span>
+        </div>
+        <div class="flow-arrow" style="text-align:center;">↓</div>
+        <div class="flow-item" style="text-align:center;border-color:var(--accent2);">
+          <strong>SDF Frontend + Parsing</strong><br>
+          <span style="font-size:0.8em;color:var(--text-muted);">SQL dialect validation at parse time (not runtime!)<br>
+          Vendor types → Arrow types ("Rosetta Stone")<br>
+          Cross-dialect migration detection<br>
+          Source: <code>sdf-dialect</code> crate</span>
+        </div>
+        <div class="flow-arrow" style="text-align:center;">↓</div>
+        <div class="flow-item" style="text-align:center;border-color:var(--accent4);">
+          <strong>Typed Adapter Dispatch</strong><br>
+          <span style="font-size:0.8em;color:var(--text-muted);"><code>AdapterType</code> enum → <code>match</code> arms per platform<br>
+          Parse Mode (record calls) vs Execute Mode (real SQL)<br>
+          <code>BridgeAdapter</code> converts Jinja ↔ typed Rust<br>
+          Source: <code>crates/dbt-adapter/src/typed_adapter.rs</code></span>
+        </div>
+        <div class="flow-arrow" style="text-align:center;">↓</div>
+        <div class="flow-item" style="text-align:center;border-color:var(--accent);">
+          <strong>XDBC + ADBC Drivers</strong><br>
+          <span style="font-size:0.8em;color:var(--text-muted);">Arrow-native database connectivity<br>
+          <code>ConnectionGuard</code> RAII, MapReduce parallel queries<br>
+          Returns <code>RecordBatch</code> (columnar, zero-copy)</span>
+        </div>
+        <div class="flow-arrow" style="text-align:center;">↓</div>
+        <div class="flow-item" style="text-align:center;">
+          <strong>Data Warehouse</strong><br>
+          <span style="font-size:0.8em;color:var(--text-muted);">Same targets — Arrow all the way through</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Execution system comparison -->
+  <details style="margin-top: 16px;">
+    <summary>Execution System — Deep Comparison (from DeepWiki)</summary>
+    <div class="details-body">
+      <table class="comparison">
+        <thead><tr><th>Aspect</th><th>dbt Core</th><th>dbt Fusion</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Entry point</strong></td>
+            <td><code>click</code> CLI in Python (<code>core/dbt/cli/main.py</code>)<br>Also: <code>dbtRunner</code> programmatic API</td>
+            <td>Compiled Rust binary — instant startup</td>
+          </tr>
+          <tr>
+            <td><strong>Command setup</strong></td>
+            <td>Decorator chain: <code>@requires.manifest</code>, <code>@requires.runtime_config</code><br>Each decorator loads a dependency before task runs</td>
+            <td>Statically compiled — all dependencies wired at build time</td>
+          </tr>
+          <tr>
+            <td><strong>Parsing</strong></td>
+            <td><code>ManifestLoader</code> → file discovery → per-type parsers<br><code>PartialParser</code> re-parses only changed files<br>Output: <code>Manifest</code> object (nodes, edges, macros, docs)</td>
+            <td>SDF frontend parses SQL + validates dialect<br>Type-checks at parse time across all platforms<br>State retained between runs</td>
+          </tr>
+          <tr>
+            <td><strong>DAG execution</strong></td>
+            <td><code>GraphQueue</code> (topological sort) → Python <code>ThreadPool</code><br>Runners: <code>ModelRunner</code>, <code>TestRunner</code>, <code>SeedRunner</code><br>Each node: compile Jinja → execute SQL → write result</td>
+            <td>Rust async runtime with work-stealing<br>Per-adapter parallel execution with <code>MapReduce</code> framework<br>Columnar results streamed as <code>RecordBatch</code></td>
+          </tr>
+          <tr>
+            <td><strong>Jinja rendering</strong></td>
+            <td>Python Jinja2 library<br>Context: <code>ref()</code>, <code>source()</code>, <code>config()</code>, <code>var()</code><br>Full Python runtime available in macros</td>
+            <td><code>minijinja</code> (Rust) — compatible but faster<br>Same <code>ref()</code>/<code>source()</code> API surface<br>Adapter calls dispatched via <code>funcs.rs</code></td>
+          </tr>
+          <tr>
+            <td><strong>Materialization</strong></td>
+            <td>Jinja macros: <code>table</code>, <code>view</code>, <code>incremental</code>, <code>ephemeral</code><br>Adapter-specific via <code>dispatch()</code> macro pattern<br><code>create_table_as</code>, <code>create_view_as</code></td>
+            <td>Same Jinja macros + Rust-backed catalog dispatch<br><code>build_catalog_relation()</code> for DDL routing<br>Iceberg/transient/external table support via V2 catalogs</td>
+          </tr>
+          <tr>
+            <td><strong>Result handling</strong></td>
+            <td><code>agate.Table</code> — full row-based table in memory<br><code>run_results.json</code> written at end</td>
+            <td><code>RecordBatch</code> (Arrow) → lazy <code>AgateTable</code> at edge<br>Dual representation: columnar in memory, rows on demand</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </details>
+
+  <!-- Key architectural differences -->
+  <details style="margin-top: 8px;">
+    <summary>Parsing & Manifest — How Each System Builds the DAG</summary>
+    <div class="details-body">
+      <div class="grid-2">
+        <div>
+          <p><strong style="color:var(--red);">dbt Core</strong> (from <a href="https://deepwiki.com/dbt-labs/dbt-core/1.1-architecture-overview" target="_blank">DeepWiki</a>)</p>
+          <p style="margin-top:8px;">The <code>ManifestLoader</code> class (<code>core/dbt/parser/manifest.py</code>, 600+ lines) orchestrates the entire parsing pipeline:</p>
+          <p style="margin-top:4px;">1. <strong>File Discovery</strong> — scan project for SQL, YAML, Python files</p>
+          <p>2. <strong>Per-type Parsing</strong> — dedicated parsers: <code>ModelParser</code>, <code>SchemaParser</code>, <code>SnapshotParser</code>, <code>TestParser</code>, etc.</p>
+          <p>3. <strong>Macro Loading</strong> — parse all macros and store in Manifest</p>
+          <p>4. <strong>DAG Construction</strong> — resolve <code>ref()</code> and <code>source()</code> to build dependency edges</p>
+          <p>5. <strong>Partial Parsing</strong> — <code>PartialParser</code> compares file hashes to skip unchanged files</p>
+          <p style="margin-top:8px;">The <code>Manifest</code> object contains: nodes (models, tests, seeds, snapshots), sources, macros, docs, exposures, metrics, selectors, and the full DAG. It's serialized to <code>manifest.json</code> (can be multi-MB for large projects).</p>
+        </div>
+        <div>
+          <p><strong style="color:var(--accent2);">dbt Fusion</strong> (from <a href="https://deepwiki.com/dbt-labs/dbt-fusion/3.2-execution-pipeline" target="_blank">DeepWiki</a>)</p>
+          <p style="margin-top:8px;">Fusion's parsing is fundamentally different because the SDF frontend adds a compilation step:</p>
+          <p style="margin-top:4px;">1. <strong>File Discovery</strong> — similar project scanning</p>
+          <p>2. <strong>SQL Compilation</strong> — SDF frontend parses SQL, validates against dialect rules, resolves types</p>
+          <p>3. <strong>Type Validation</strong> — vendor types → Arrow types at parse time (not runtime!)</p>
+          <p>4. <strong>Cross-dialect Check</strong> — can validate SQL against multiple targets simultaneously</p>
+          <p>5. <strong>State Retention</strong> — unchanged models are skipped entirely (smarter than partial parsing)</p>
+          <p style="margin-top:8px;">The key difference: Core validates SQL only when it <em>executes</em> against the database. Fusion validates SQL <em>at parse time</em> by understanding each dialect's type system. This catches errors before any database connection is made.</p>
+        </div>
+      </div>
+    </div>
+  </details>
+
+  <!-- Key system components from DeepWiki -->
+  <details style="margin-top: 8px;">
+    <summary>dbt Core — Key System Components (from DeepWiki)</summary>
+    <div class="details-body">
+      <table class="comparison">
+        <thead><tr><th>Layer</th><th>Primary Classes</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Interface</strong></td>
+            <td><code>cli</code> (main.py), <code>dbtRunner</code></td>
+            <td>Entry points for user commands and programmatic access</td>
+          </tr>
+          <tr>
+            <td><strong>Configuration</strong></td>
+            <td><code>RuntimeConfig</code>, <code>Profile</code>, <code>Project</code></td>
+            <td>Load, validate, merge config from YAML, CLI, env vars</td>
+          </tr>
+          <tr>
+            <td><strong>Parsing</strong></td>
+            <td><code>ManifestLoader</code>, <code>ModelParser</code>, <code>SchemaParser</code></td>
+            <td>Transform project files into Manifest (DAG + metadata)</td>
+          </tr>
+          <tr>
+            <td><strong>Graph</strong></td>
+            <td><code>Graph</code>, <code>Selector</code>, <code>UniqueId</code></td>
+            <td>DAG operations, node selection, dependency resolution</td>
+          </tr>
+          <tr>
+            <td><strong>Execution</strong></td>
+            <td><code>GraphQueue</code>, <code>RunTask</code>, <code>ModelRunner</code></td>
+            <td>Topological execution, thread pool parallelism</td>
+          </tr>
+          <tr>
+            <td><strong>Compilation</strong></td>
+            <td><code>Compiler</code></td>
+            <td>Render Jinja templates with context (ref, source, config)</td>
+          </tr>
+          <tr>
+            <td><strong>Adapter</strong></td>
+            <td><code>BaseAdapter</code>, <code>ConnectionManager</code></td>
+            <td>Database-agnostic interface, connection pooling</td>
+          </tr>
+          <tr>
+            <td><strong>Events</strong></td>
+            <td><code>EventManager</code>, structured logging</td>
+            <td>Observability, structured event tracking</td>
+          </tr>
+          <tr>
+            <td><strong>Contracts</strong></td>
+            <td><code>NodeConfig</code>, <code>ModelConfig</code></td>
+            <td>Schema validation, data contracts for node configurations</td>
+          </tr>
+        </tbody>
+      </table>
+      <p style="margin-top:8px;font-size:0.85em;color:var(--text-muted);">Source: <a href="https://deepwiki.com/dbt-labs/dbt-core/1.1-architecture-overview" target="_blank">DeepWiki — dbt-core Architecture Overview</a></p>
+    </div>
+  </details>
+
+  <!-- Repo links -->
+  <div class="card" style="margin-top:16px;">
+    <h3>Source Repos & DeepWiki References</h3>
+    <table class="comparison">
+      <thead><tr><th>Resource</th><th>Purpose</th><th>Details</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><a href="https://github.com/dbt-labs/dbt-core" target="_blank">dbt-labs/dbt-core</a></td>
+          <td>Core dbt engine — CLI, parser, runner, DAG, contracts</td>
+          <td>7,322 commits · 12.2k stars · v1.11.4</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/dbt-labs/dbt-adapters" target="_blank">dbt-labs/dbt-adapters</a></td>
+          <td>All adapter packages — base, SQL, Snowflake, BigQuery, Postgres, Redshift, Spark, Athena</td>
+          <td>4,676 commits · 177 stars · v1.10.4</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/dbt-labs/dbt-fusion" target="_blank">dbt-labs/dbt-fusion</a></td>
+          <td>Fusion engine — Rust crates, XDBC, typed adapters, SDF frontend</td>
+          <td>Source-available · single binary</td>
+        </tr>
+        <tr style="border-top: 2px solid var(--border);">
+          <td><a href="https://deepwiki.com/dbt-labs/dbt-core" target="_blank">DeepWiki — dbt-core</a></td>
+          <td>AI-generated architecture wiki for dbt-core</td>
+          <td>Last indexed: 9 Feb 2026</td>
+        </tr>
+        <tr>
+          <td style="padding-left:30px;"><a href="https://deepwiki.com/dbt-labs/dbt-core/1.1-architecture-overview" target="_blank">1.1 Architecture Overview</a></td>
+          <td>Pipeline arch, system layers, key components, manifest loading</td>
+          <td>Key source files: <code>main.py</code>, <code>runtime.py</code>, <code>manifest.py</code>, <code>runnable.py</code></td>
+        </tr>
+        <tr>
+          <td style="padding-left:30px;"><a href="https://deepwiki.com/dbt-labs/dbt-core/1.2-core-concepts" target="_blank">1.2 Core Concepts</a></td>
+          <td>Node types, resource types, materializations, Jinja context</td>
+          <td>Models, tests, seeds, snapshots, sources, exposures, metrics</td>
+        </tr>
+        <tr style="border-top: 2px solid var(--border);">
+          <td><a href="https://deepwiki.com/dbt-labs/dbt-fusion" target="_blank">DeepWiki — dbt-fusion</a></td>
+          <td>AI-generated architecture wiki for dbt Fusion</td>
+          <td>Adapter architecture, XDBC layer, Arrow integration</td>
+        </tr>
+        <tr>
+          <td style="padding-left:30px;"><a href="https://deepwiki.com/dbt-labs/dbt-fusion/5.1-adapter-architecture" target="_blank">5.1 Adapter Architecture</a></td>
+          <td>Trait hierarchy, BridgeAdapter, method dispatch</td>
+          <td>TypedBaseAdapter, InnerAdapter enum, Parse/Execute modes</td>
+        </tr>
+        <tr>
+          <td style="padding-left:30px;"><a href="https://deepwiki.com/dbt-labs/dbt-fusion/5.2-database-connectivity-layer" target="_blank">5.2 Database Connectivity</a></td>
+          <td>XDBC protocol, driver versions, auth framework</td>
+          <td>ADBC driver installation, MapReduce connections</td>
+        </tr>
+        <tr>
+          <td style="padding-left:30px;"><a href="https://deepwiki.com/dbt-labs/dbt-fusion/9.2-data-tables-and-arrow-integration" target="_blank">9.2 Arrow Integration</a></td>
+          <td>RecordBatch, SQL→Arrow type mapping, AgateTable</td>
+          <td>Dual repr (FlatRecordBatch + VecOfRows), lazy conversion</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<hr class="separator">
+
+<!-- ============================================================ -->
+<!-- 10. RESOURCES -->
+<!-- ============================================================ -->
+<section class="section" id="resources">
+  <div class="section-header">
+    <div class="num">10</div>
+    <h2>Resources & Next Steps</h2>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h3>Recommended by your onboarding call</h3>
+      <ul>
+        <li><a href="https://deepwiki.com/dbt-labs/dbt-fusion" target="_blank">DeepWiki — dbt Fusion</a> — AI-generated architecture overview; especially useful pages:
+          <ul>
+            <li><a href="https://deepwiki.com/dbt-labs/dbt-fusion/5.1-adapter-architecture" target="_blank">5.1 Adapter Architecture</a> — trait hierarchy, BridgeAdapter, dispatch</li>
+            <li><a href="https://deepwiki.com/dbt-labs/dbt-fusion/5.2-database-connectivity-layer" target="_blank">5.2 Database Connectivity Layer</a> — XDBC, drivers, auth</li>
+            <li><a href="https://deepwiki.com/dbt-labs/dbt-fusion/9.2-data-tables-and-arrow-integration" target="_blank">9.2 Data Tables and Arrow Integration</a> — RecordBatch, AgateTable, type mappings</li>
+            <li><a href="https://deepwiki.com/dbt-labs/dbt-fusion/3.2-execution-pipeline" target="_blank">3.2 Execution Pipeline</a> — Load → Resolve → Manifest Generation</li>
+            <li><a href="https://deepwiki.com/dbt-labs/dbt-fusion/7.1-sql-type-system" target="_blank">7.1 SQL Type System</a> — cross-dialect type handling</li>
+          </ul>
+        </li>
+        <li><strong>Slack: #team-fs-adapters</strong> — has a Canvas called "Adapter Team Onboarding Guide" with diagrams</li>
+        <li><strong><code>architecture.md</code> files</strong> in individual crates — high-level "why we do this" docs written by the team</li>
+        <li><strong>The Spark PR by Lucas</strong> — concrete example of adding an adapter end-to-end</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Key source files to explore</h3>
+      <ul>
+        <li><a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/typed_adapter.rs" target="_blank"><code>dbt-adapter/src/typed_adapter.rs</code></a> — the meat: typed implementations, match arms, platform-specific methods (1400+ lines)</li>
+        <li><a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/bridge_adapter.rs" target="_blank"><code>dbt-adapter/src/bridge_adapter.rs</code></a> — central hub connecting Jinja to typed adapters</li>
+        <li><a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/funcs.rs" target="_blank"><code>dbt-adapter/src/funcs.rs</code></a> — dispatch_adapter_calls(), method routing from Jinja</li>
+        <li><a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-adapter/src/base_adapter.rs" target="_blank"><code>dbt-adapter/src/base_adapter.rs</code></a> — AdapterTyping + BaseAdapter traits (legacy, being phased out)</li>
+        <li><a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-xdbc/src/lib.rs" target="_blank"><code>dbt-xdbc/src/lib.rs</code></a> — XDBC protocol, connection management, MapReduce framework</li>
+        <li><a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-xdbc/src/sql/types/mod.rs" target="_blank"><code>dbt-xdbc/src/sql/types/mod.rs</code></a> — SqlType ↔ Arrow DataType conversions</li>
+        <li><a href="https://github.com/dbt-labs/dbt-fusion/blob/8f315126/crates/dbt-schemas/src/dbt_types.rs" target="_blank"><code>dbt-schemas/src/dbt_types.rs</code></a> — AdapterType enum definition</li>
+        <li><code>crates/dbt-adapter/src/adapters/*.rs</code> — per-platform adapter implementations</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Learning strategy</h3>
+      <ul>
+        <li>Compare how different adapters approach their platform differently — this reveals vendor idiosyncrasies</li>
+        <li>Start at <code>typed_adapter</code> — skip <code>base_adapter</code> and <code>bridge_adapter</code>, they're legacy</li>
+        <li>Use AI tools (Claude, Gemini) to explain specific code sections — "how do different adapters approach [function name]?"</li>
+        <li>Look at Arrow ADBC repo to understand the driver layer</li>
+        <li>Don't try to learn the Arrow spec deeply unless you want to (it's "master's degree level")</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<hr class="separator">
+
+<!-- ============================================================ -->
+<!-- 11. GLOSSARY -->
+<!-- ============================================================ -->
+<section class="section" id="glossary">
+  <div class="section-header">
+    <div class="num">11</div>
+    <h2>Glossary</h2>
+  </div>
+
+  <table class="comparison">
+    <thead>
+      <tr><th>Term</th><th>Definition</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><span class="glossary-term">ADBC</span></td><td>Arrow Database Connectivity — a set of APIs for interacting with databases using Arrow columnar format. The modern replacement for JDBC/ODBC in Arrow-native systems.</td></tr>
+      <tr><td><span class="glossary-term">AdapterType</span></td><td>A Rust enum listing every supported database platform. Adding a new variant here is the first step to adding a new adapter.</td></tr>
+      <tr><td><span class="glossary-term">Agate</span></td><td>A Python tabular data library that represents data as rows. dbt's legacy internal data format. Being replaced by Arrow over time.</td></tr>
+      <tr><td><span class="glossary-term">Arrow</span></td><td>Apache Arrow — a columnar in-memory data format. Language-agnostic, zero-copy, designed for high-performance analytical data transfer.</td></tr>
+      <tr><td><span class="glossary-term">Arrow-native</span></td><td>A system that uses Arrow as its primary internal data representation, avoiding row-based conversions.</td></tr>
+      <tr><td><span class="glossary-term">base_adapter</span></td><td>Legacy adapter trait using inheritance. Being phased out in favor of typed_adapter.</td></tr>
+      <tr><td><span class="glossary-term">bridge_adapter</span></td><td>Glue code connecting the old base_adapter pattern to the new typed_adapter pattern during the transition.</td></tr>
+      <tr><td><span class="glossary-term">Catalog Relation</span></td><td>An object built from YAML config that carries metadata needed to generate the correct DDL for table creation (e.g., Iceberg, external volumes).</td></tr>
+      <tr><td><span class="glossary-term">Dialect</span></td><td>Platform-specific SQL rules — quoting, escaping, type names, function availability. Defined in the SDF dialect crate.</td></tr>
+      <tr><td><span class="glossary-term">FFI</span></td><td>Foreign Function Interface — the boundary where code crosses from one language runtime to another (e.g., Go SDK to Snowflake's proprietary backend).</td></tr>
+      <tr><td><span class="glossary-term">JDBC</span></td><td>Java Database Connectivity — a row-based database access protocol for JVM languages.</td></tr>
+      <tr><td><span class="glossary-term">Lazy loading</span></td><td>Deferring computation or conversion until the moment the result is actually needed. Pervasive in Fusion to avoid unnecessary work.</td></tr>
+      <tr><td><span class="glossary-term">Match arm</span></td><td>A branch in a Rust match expression. Each adapter type gets its own arm in each dispatched function.</td></tr>
+      <tr><td><span class="glossary-term">ODBC</span></td><td>Open Database Connectivity — a C-based, row-oriented database access standard. Older and more widely supported than ADBC.</td></tr>
+      <tr><td><span class="glossary-term">Record Batch</span></td><td>A chunk of columnar data in Arrow format. Multiple record batches can be appended and presented as one logical dataset without blocking.</td></tr>
+      <tr><td><span class="glossary-term">SDF Frontend</span></td><td>The compiler frontend that parses SQL, validates dialects, and converts vendor types to Arrow types.</td></tr>
+      <tr><td><span class="glossary-term">Source-available</span></td><td>Code that is publicly viewable but not fully open source — you can read it but PRs don't merge directly into the production codebase.</td></tr>
+      <tr><td><span class="glossary-term">typed_adapter</span></td><td>The new adapter architecture using Rust enum-based pattern matching. The future of all adapter logic in Fusion.</td></tr>
+      <tr><td><span class="glossary-term">Verticalization</span></td><td>The pattern of organizing code by function (with branches per platform) rather than by platform (with inheritance). Each function has one location with all platform variants visible.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+</div>
+
+<footer class="site-footer">
+  <p class="footer-tagline">The transformation layer that delivers value</p>
+  <p class="footer-pills">⚡ Data Productivity &nbsp; 🛡️ Data Quality &nbsp; 💰 Cost Efficiency</p>
+  <p class="footer-meta">dbt Fusion Adapter Architecture · February 2026 · Hicham B. · <a href="https://www.getdbt.com" target="_blank">getdbt.com</a></p>
+</footer>
+
+</body>
+</html>
